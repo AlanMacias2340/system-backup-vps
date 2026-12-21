@@ -1,0 +1,61 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      args:
+        BACKUP_UID: ${BACKUP_UID:-1000}
+        BACKUP_GID: ${BACKUP_GID:-1000}
+    environment:
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:?Copy .env.example to .env and configure the admin}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?Set INITIAL_ADMIN_PASSWORD in .env}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      SSH_CREDENTIALS_KEY: ${SSH_CREDENTIALS_KEY:?Set SSH_CREDENTIALS_KEY in .env}
+      SSH_PROFILES_DB: /var/lib/backup-manager/ssh_profiles.sqlite3
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-30}
+      BACKUP_OUTPUT_DIR: /backups
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      SQLSERVER_ODBC_DRIVER: ${SQLSERVER_ODBC_DRIVER:-ODBC Driver 18 for SQL Server}
+      SQLSERVER_TRUST_SERVER_CERTIFICATE: ${SQLSERVER_TRUST_SERVER_CERTIFICATE:-false}
+      BACKUP_TIMEOUT_SECONDS: ${BACKUP_TIMEOUT_SECONDS:-3600}
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - backup_artifacts:/backups
+      - ssh_profile_data:/var/lib/backup-manager
+    expose:
+      - "8000"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  backup_artifacts:
+  ssh_profile_data:

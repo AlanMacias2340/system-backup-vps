@@ -1,0 +1,76 @@
+# Backup Console
+
+A backup management application with a React, Vite, and TypeScript frontend and a Python API. It lets an authenticated operator back up selected remote paths over SSH or selected tables from PostgreSQL, MySQL, and SQL Server.
+
+## Project areas
+
+- `frontend/` — Vite single-page application and backup workflow.
+- `backend/` — FastAPI application, authentication, SSH/SFTP access, database adapters, and backup jobs.
+- `data/exports/` — local destination for generated backup artifacts (kept out of version control).
+
+## Local development
+
+1. Create your local environment file and set a strong initial admin password, signing key, and SSH credential encryption key:
+
+   ```sh
+   cp .env.example .env
+   ```
+
+   Replace every `REPLACE_...` value. Generate `SSH_CREDENTIALS_KEY` with `python -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'`. Keep this key private and stable: saved SSH passwords and private keys are encrypted with it, and cannot be decrypted if it is lost.
+
+2. Start the API in a Python virtual environment:
+
+   ```sh
+   cd backend
+   python -m venv .venv
+   . .venv/bin/activate
+   pip install -r requirements.txt
+   uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+   ```
+
+3. In another terminal, install and start the frontend:
+
+   ```sh
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+   The Vite development server uses `http://localhost:8000` for the API by default. Set `VITE_API_BASE_URL` in `frontend/.env.local` to override it.
+
+## Docker Compose
+
+Compose runs the FastAPI service and an Nginx container that serves the built frontend and proxies `/api` requests. The API is private to the Compose network. Generated artifacts are stored in the persistent `backup_artifacts` volume, and SSH profiles are stored in `ssh_profile_data`.
+
+1. Copy `.env.example` to `.env`, set the initial admin password and JWT key, and generate `SSH_CREDENTIALS_KEY` as described above. The API does not need local backup source mounts; remote file access is provided through each saved SSH/SFTP connection.
+
+2. Build and start the stack:
+
+   ```sh
+   docker compose up --build -d
+   ```
+
+   Open `http://127.0.0.1:8080` on the Docker host. The web port binds to loopback by default. For remote access, place a TLS reverse proxy in front of `127.0.0.1:8080`. To use a different local port, set `WEB_PORT` in `.env`.
+
+   The backend connects to databases outside this Compose stack. Enter an IP address or hostname reachable from the backend container. `host.docker.internal` is mapped to the Docker host for databases running directly on that host.
+
+   For remote filesystem backups, create an SSH profile in the UI with the server host/IP, port, username, and either its password or private key file. The private key is sent to the API over the app connection and saved encrypted in the persistent `ssh_profile_data` volume; `SSH_CREDENTIALS_KEY` in `.env` is required to decrypt it. The default web port binds to loopback; use HTTPS when exposing the UI remotely. The UI shows the server's SSH host-key fingerprint. Verify it with the server administrator over a trusted channel before confirming it; for example, on the server console run `sudo ssh-keygen -lf /etc/ssh/ssh_host_*.pub` and compare the matching SHA256 fingerprint. A fingerprint fetched over the network alone is not independent verification. The saved fingerprint is checked on every SSH connection. The API uses SFTP and does not run remote shell commands. Browsing starts at the SSH account's SFTP root and can select any path that account can access; use a restricted SFTP account or server-side chroot if you need to limit its reach.
+
+3. View logs or stop the services:
+
+   ```sh
+   docker compose logs -f
+   docker compose down
+   ```
+
+   `docker compose down` keeps the backup and SSH profile volumes. `docker compose down -v` removes them, including saved SSH profiles and generated artifacts. The backend image includes PostgreSQL and MariaDB dump clients plus Microsoft ODBC Driver 18 for SQL Server; building the images requires access to the package registries.
+
+## Initial admin account
+
+The first admin identity is read from `.env` at API startup. `.env` is ignored by Git. Do not commit credentials, database passwords, generated backups, or a real signing key. For production, terminate HTTPS in a trusted reverse proxy, restrict network access to the API, and rotate the initial password after setting up a persistent identity store.
+
+## Backup access and database support
+
+SSH browsing and backups follow the access granted to the configured SSH/SFTP account. Use a restricted SFTP account or server-side chroot when remote access needs to be limited. Database and SSH backup output is written under `BACKUP_OUTPUT_DIR`. SSH passwords and keys are encrypted in the profile database; generated backup archives are stored as regular files in the backup volume.
+
+Database credentials are sent to the API only to inspect or back up the selected database and should not be logged or persisted. PostgreSQL, MySQL, and SQL Server support depends on the corresponding Python driver and, where the selected backup adapter uses native tools, the relevant client utility being installed on the VPS. Confirm the selected database backup format and retention policy before production use.

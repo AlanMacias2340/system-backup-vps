@@ -1,0 +1,211 @@
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+
+export type Engine = 'postgres' | 'mysql' | 'sqlserver'
+
+export type FileEntry = {
+  name: string
+  path: string
+  type: 'file' | 'directory' | string
+  size?: number | null
+}
+
+export type DatabaseTable = {
+  name: string
+  schema?: string | null
+}
+
+export type SelectedTable = {
+  name: string
+  schema?: string | null
+}
+
+type BackupTableRef = { name: string; schema?: string }
+
+export type BackupJob = {
+  id: string | number
+  source?: string
+  type?: string
+  status: string
+  created_at?: string
+  size?: number | string | null
+  filename?: string | null
+  error?: string | null
+}
+
+export type DatabaseConnection = {
+  engine: Engine
+  host: string
+  port: number
+  database: string
+  username: string
+  password: string
+  schema?: string
+}
+
+export type SshConnectionMetadata = {
+  id: string | number
+  name: string
+  host: string
+  port: number
+  username: string
+}
+
+export type SshConnectionInput = {
+  name: string
+  host: string
+  port: number
+  username: string
+  auth_method: 'password' | 'private_key'
+  password?: string
+  private_key?: string
+  passphrase?: string
+  host_key_fingerprint: string
+}
+
+function normalizeConnection(connection: DatabaseConnection) {
+  const { schema, ...fields } = connection
+  return schema?.trim() ? { ...fields, schema: schema.trim() } : fields
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+async function request<T>(path: string, token?: string, init?: RequestInit): Promise<T> {
+  let response: Response
+  const headers = new Headers(init?.headers)
+  if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+    })
+  } catch {
+    throw new ApiError('Could not reach the backup API. Check that the Python server is running.', 0)
+  }
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`
+    try {
+      const body = await response.json() as { detail?: string | { msg?: string } }
+      if (typeof body.detail === 'string') message = body.detail
+      else if (body.detail?.msg) message = body.detail.msg
+    } catch {
+      // Keep the HTTP status message when the API does not return JSON.
+    }
+    throw new ApiError(message, response.status)
+  }
+
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+
+export async function login(username: string, password: string) {
+  return request<{ access_token: string; token_type: string }>('/api/auth/login', undefined, {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+}
+
+export async function getTables(token: string, connection: DatabaseConnection) {
+  return request<{ tables: DatabaseTable[] }>('/api/databases/tables', token, {
+    method: 'POST',
+    body: JSON.stringify(normalizeConnection(connection)),
+  })
+}
+
+export async function getSshHostKey(token: string, host: string, port: number) {
+  return request<{ fingerprint: string }>('/api/ssh/host-key', token, {
+    method: 'POST',
+    body: JSON.stringify({ host, port }),
+  })
+}
+
+export async function getSshConnections(token: string) {
+  return request<SshConnectionMetadata[]>('/api/ssh/connections', token)
+}
+
+export async function saveSshConnection(token: string, connection: SshConnectionInput) {
+  return request<SshConnectionMetadata>('/api/ssh/connections', token, {
+    method: 'POST',
+    body: JSON.stringify(connection),
+  })
+}
+
+export async function deleteSshConnection(token: string, id: string | number) {
+  return request<void>(`/api/ssh/connections/${encodeURIComponent(id)}`, token, { method: 'DELETE' })
+}
+
+export async function getSshFiles(token: string, id: string | number, path?: string) {
+  const query = path ? `?path=${encodeURIComponent(path)}` : ''
+  return request<{ current_path: string | null; entries: FileEntry[] }>(
+    `/api/ssh/connections/${encodeURIComponent(id)}/files${query}`,
+    token,
+  )
+}
+
+export async function getBackups(token: string) {
+  const result = await request<BackupJob[] | { jobs: BackupJob[] }>('/api/backups', token)
+  return Array.isArray(result) ? result : result.jobs
+}
+
+export async function downloadBackup(token: string, jobId: string | number) {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/backups/${encodeURIComponent(jobId)}/download`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  } catch {
+    throw new ApiError('Could not reach the backup API. Check that the Python server is running.', 0)
+  }
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`
+    try {
+      const body = await response.json() as { detail?: string }
+      if (body.detail) message = body.detail
+    } catch {
+      // Keep the HTTP status message when the API does not return JSON.
+    }
+    throw new ApiError(message, response.status)
+  }
+
+  return response.blob()
+}
+
+export async function createBackup(
+  token: string,
+  payload: ({ kind: 'database'; tables: BackupTableRef[] } & DatabaseConnection) | { kind: 'ssh'; connection_id: string | number; paths: string[] },
+) {
+  const body = payload.kind === 'database'
+    ? { ...normalizeConnection(payload), kind: payload.kind, tables: payload.tables }
+    : payload
+  return request<BackupJob>('/api/backups', token, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function formatBytes(value?: number | string | null) {
+  if (value === undefined || value === null || value === '') return '—'
+  const bytes = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(bytes) || bytes < 0) return String(value)
+  if (bytes === 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  const rounded = bytes / 1024 ** unitIndex
+  return `${rounded.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`
+}
+
+export function formatDate(value?: string) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}

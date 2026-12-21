@@ -1,0 +1,135 @@
+import { useCallback, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams, useNavigate } from 'react-router'
+import { ArrowLeft, ArrowRight, Check, Database, DatabaseBackup, Info, Loader2, LockKeyhole, RefreshCw, Server, ShieldCheck, Table2 } from 'lucide-react'
+import { useAuth } from '../auth/AuthContext'
+import { Notice } from '../components/Notice'
+import { SSHSourcePanel, type SshBackupSelection } from '../components/SSHSourcePanel'
+import { createBackup, getTables, type DatabaseConnection, type Engine, type SelectedTable } from '../lib/api'
+
+type SourceMode = 'database' | 'ssh'
+
+const defaultPorts: Record<Engine, number> = { postgres: 5432, mysql: 3306, sqlserver: 1433 }
+
+function tableId(table: SelectedTable) {
+  return `${table.schema ?? ''}\u0000${table.name}`
+}
+
+function engineLabel(engine: Engine) {
+  return engine === 'postgres' ? 'PostgreSQL' : engine === 'mysql' ? 'MySQL' : 'SQL Server'
+}
+
+export function NewBackupPage() {
+  const { token } = useAuth()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const [mode, setMode] = useState<SourceMode>(searchParams.get('type') === 'database' ? 'database' : 'ssh')
+  const [connection, setConnection] = useState<DatabaseConnection>({ engine: 'postgres', host: '', port: 5432, database: '', username: '', password: '', schema: '' })
+  const [selectedTables, setSelectedTables] = useState<SelectedTable[]>([])
+  const [sshSelection, setSshSelection] = useState<SshBackupSelection | null>(null)
+  const updateSshSelection = useCallback((selection: SshBackupSelection | null) => setSshSelection(selection), [])
+
+  const tablesMutation = useMutation({
+    mutationFn: () => getTables(token!, connection),
+    onSuccess: () => setSelectedTables([]),
+  })
+  const backupMutation = useMutation({
+    mutationFn: () => mode === 'database'
+      ? createBackup(token!, { ...connection, kind: 'database', tables: selectedTables.map(({ name, schema }) => schema ? { name, schema } : { name }) })
+      : createBackup(token!, { kind: 'ssh', connection_id: sshSelection!.connectionId, paths: sshSelection!.paths }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['backups'] })
+      navigate('/app/jobs')
+    },
+  })
+
+  function updateConnection<K extends keyof DatabaseConnection>(key: K, value: DatabaseConnection[K]) {
+    setConnection((current) => ({ ...current, [key]: value }))
+    setSelectedTables([])
+    tablesMutation.reset()
+  }
+
+  function toggleTable(table: SelectedTable) {
+    const key = tableId(table)
+    setSelectedTables((current) => current.some((item) => tableId(item) === key)
+      ? current.filter((item) => tableId(item) !== key)
+      : [...current, table])
+  }
+
+  function selectAllTables() {
+    const tables = tablesMutation.data?.tables ?? []
+    setSelectedTables(selectedTables.length === tables.length ? [] : tables.map(({ name, schema }) => ({ name, schema })))
+  }
+
+  const canCreate = mode === 'database' ? selectedTables.length > 0 : Boolean(sshSelection?.connectionId && sshSelection.paths.length > 0)
+  const portPlaceholder = defaultPorts[connection.engine]
+
+  return (
+    <div className="page-stack new-backup-page">
+      <section className="welcome-row page-title-row">
+        <div><div className="eyebrow">NEW JOB <span className="eyebrow-divider">/</span> SOURCE SETUP</div><h1>Create a backup</h1><p>Choose what to protect and we’ll take it from there.</p></div>
+        <button className="button button-secondary" onClick={() => navigate('/app')}><ArrowLeft size={15} /> Back to overview</button>
+      </section>
+
+      <div className="setup-grid">
+        <div className="setup-main">
+          <section className="setup-card source-card">
+            <div className="setup-step-row"><span className="step-number">01</span><div><h2>Choose a source</h2><p>Select a remote server or a database.</p></div></div>
+            <div className="source-choice-grid">
+              <button className={`source-choice${mode === 'ssh' ? ' source-choice-selected' : ''}`} onClick={() => { setMode('ssh'); backupMutation.reset() }}>
+                <span className="choice-icon choice-icon-ssh"><Server size={20} /></span><span className="choice-copy"><strong>Remote server</strong><small>Browse with SSH</small></span><span className={`choice-radio${mode === 'ssh' ? ' checked' : ''}`}>{mode === 'ssh' && <i />}</span>
+              </button>
+              <button className={`source-choice${mode === 'database' ? ' source-choice-selected' : ''}`} onClick={() => { setMode('database'); backupMutation.reset() }}>
+                <span className="choice-icon choice-icon-database"><Database size={20} /></span><span className="choice-copy"><strong>Database</strong><small>PostgreSQL, MySQL, SQL Server</small></span><span className={`choice-radio${mode === 'database' ? ' checked' : ''}`}>{mode === 'database' && <i />}</span>
+              </button>
+            </div>
+          </section>
+
+          {mode === 'ssh' ? (
+            <SSHSourcePanel token={token!} onSelectionChange={updateSshSelection} />
+          ) : (
+            <section className="setup-card selection-card database-card">
+              <div className="setup-step-row"><span className="step-number">02</span><div><h2>Connect a database</h2><p>Enter its address and credentials to discover tables.</p></div></div>
+              <div className="database-brand-row"><div className="engine-chips"><span className={connection.engine === 'postgres' ? 'engine-active' : ''}><DatabaseBackup size={14} /> PostgreSQL</span><span className={connection.engine === 'mysql' ? 'engine-active' : ''}><Database size={14} /> MySQL</span><span className={connection.engine === 'sqlserver' ? 'engine-active' : ''}><Table2 size={14} /> SQL Server</span></div><span className="connection-secure"><LockKeyhole size={12} /> Credentials are sent to your API over its configured connection.</span></div>
+              <div className="form-grid">
+                <div className="form-field"><label className="field-label" htmlFor="engine">Database engine</label><select id="engine" value={connection.engine} onChange={(event) => { const engine = event.target.value as Engine; setConnection((current) => ({ ...current, engine, port: defaultPorts[engine], schema: engine === 'postgres' ? current.schema : undefined })); setSelectedTables([]); tablesMutation.reset() }}><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option><option value="sqlserver">SQL Server</option></select></div>
+                <div className="form-field"><label className="field-label" htmlFor="db-host">Host / IP address</label><input id="db-host" value={connection.host} onChange={(event) => updateConnection('host', event.target.value)} placeholder="db.example.com" autoComplete="off" /></div>
+                <div className="form-field"><label className="field-label" htmlFor="db-port">Port</label><input id="db-port" type="number" min="1" max="65535" value={connection.port} onChange={(event) => updateConnection('port', Number(event.target.value))} placeholder={String(portPlaceholder)} /></div>
+                <div className="form-field"><label className="field-label" htmlFor="db-name">Database name</label><input id="db-name" value={connection.database} onChange={(event) => updateConnection('database', event.target.value)} placeholder="production_db" autoComplete="off" /></div>
+                <div className="form-field"><label className="field-label" htmlFor="db-username">Username</label><input id="db-username" value={connection.username} onChange={(event) => updateConnection('username', event.target.value)} placeholder="Database user" autoComplete="off" /></div>
+                <div className="form-field"><label className="field-label" htmlFor="db-password">Password</label><input id="db-password" type="password" value={connection.password} onChange={(event) => updateConnection('password', event.target.value)} placeholder="Database password" autoComplete="new-password" /></div>
+                {connection.engine === 'postgres' && <div className="form-field"><label className="field-label" htmlFor="db-schema">Schema <span className="optional-label">OPTIONAL</span></label><input id="db-schema" value={connection.schema ?? ''} onChange={(event) => updateConnection('schema', event.target.value)} placeholder="public" autoComplete="off" /></div>}
+              </div>
+              {tablesMutation.isError && <Notice>{tablesMutation.error.message}</Notice>}
+              <div className="discover-actions"><div className="connection-note"><Info size={15} /><span>Credentials are used to connect for table discovery and backup requests.</span></div><button className="button button-secondary" onClick={() => tablesMutation.mutate()} disabled={!connection.host || !connection.database || !connection.username || !connection.password || connection.port < 1 || connection.port > 65535 || tablesMutation.isPending}>{tablesMutation.isPending ? <><Loader2 size={16} className="spin" /> Connecting…</> : <><RefreshCw size={15} /> Find tables</>}</button></div>
+
+              {tablesMutation.data && <div className="table-picker">
+                <div className="table-picker-heading"><div><div className="eyebrow">{engineLabel(connection.engine)} <span className="eyebrow-divider">/</span> {connection.database}</div><h3>Choose tables <span className="count-chip">{tablesMutation.data.tables.length}</span></h3></div>{tablesMutation.data.tables.length > 0 && <button className="text-button" onClick={selectAllTables}>{selectedTables.length === tablesMutation.data.tables.length ? 'Clear selection' : 'Select all'}</button>}</div>
+                {tablesMutation.data.tables.length === 0 ? <div className="browser-empty">No tables were found for this connection.</div> : <div className="table-list">{tablesMutation.data.tables.map((table) => {
+                  const key = tableId(table)
+                  const checked = selectedTables.some((item) => tableId(item) === key)
+                  return <label key={key} className={`table-option${checked ? ' table-option-selected' : ''}`}><input type="checkbox" checked={checked} onChange={() => toggleTable(table)} /><span className="table-check"><Check size={12} /></span><span className="table-db-icon"><Table2 size={15} /></span><span className="table-copy"><strong>{table.name}</strong><small>{table.schema || connection.schema || 'default schema'}</small></span><span className="table-tag">TABLE</span></label>
+                })}</div>}
+                <div className="browser-footer"><span>{tablesMutation.data.tables.length} tables found</span><span>{selectedTables.length} selected</span></div>
+              </div>}
+              {!tablesMutation.data && <div className="database-placeholder"><span><Table2 size={20} /></span><div><strong>Your tables will appear here</strong><small>Connect to the database to browse its tables and choose what to include.</small></div></div>}
+            </section>
+          )}
+
+          <section className="setup-card final-card">
+            <div className="setup-step-row"><span className="step-number">03</span><div><h2>Review and start</h2><p>Review your selection before creating this backup job.</p></div></div>
+            <div className="review-summary"><span className={`review-icon${mode === 'database' ? ' review-icon-db' : ' review-icon-ssh'}`}>{mode === 'database' ? <Database size={18} /> : <Server size={18} />}</span><div className="review-copy"><strong>{mode === 'database' ? (connection.database || 'Database backup') : (sshSelection?.connectionName || 'SSH backup')}</strong><small>{mode === 'database' ? `${engineLabel(connection.engine)}${connection.host ? ` · ${connection.host}` : ''}` : (sshSelection?.paths.slice(0, 2).join(', ') || 'Choose a saved connection and select remote paths')}</small></div><span className="review-count">{mode === 'database' ? `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}` : `${sshSelection?.paths.length ?? 0} ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`}</span></div>
+            {backupMutation.isError && <Notice>{backupMutation.error.message}</Notice>}
+            <div className="create-row"><div className="create-assurance"><ShieldCheck size={15} /><span>Your selection will be processed by the backup server.</span></div><button className="button button-primary" onClick={() => backupMutation.mutate()} disabled={!canCreate || backupMutation.isPending}>{backupMutation.isPending ? <><Loader2 size={16} className="spin" /> Starting…</> : <>Start backup <ArrowRight size={16} /></>}</button></div>
+          </section>
+        </div>
+
+        <aside className="setup-side">
+          <div className="side-summary-card"><div className="side-summary-head"><span className="side-summary-icon"><ShieldCheck size={18} /></span><span className="secure-tag"><span className="online-dot" /> READY</span></div><h3>A safer way to<br />stay prepared.</h3><p>Build reliable backups from the data you depend on.</p><div className="summary-rule" /><div className="summary-item"><span className="summary-check"><Check size={12} /></span><span><strong>Server-side processing</strong><small>Backups run on your VPS.</small></span></div><div className="summary-item"><span className="summary-check"><Check size={12} /></span><span><strong>Source selection</strong><small>Choose specific paths or tables.</small></span></div><div className="summary-item"><span className="summary-check"><Check size={12} /></span><span><strong>Central job history</strong><small>Track every backup in one place.</small></span></div></div>
+          <div className="help-card"><span className="help-card-top"><Info size={16} /> BEFORE YOU START</span><p>Make sure the backup service can read the selected files and reach the database host from your server.</p><a href="/docs" onClick={(event) => event.preventDefault()}>Read setup guide <ArrowRight size={13} /></a></div>
+        </aside>
+      </div>
+    </div>
+  )
+}

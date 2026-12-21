@@ -1,0 +1,71 @@
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { Activity, ArrowUpRight, Clock3, DatabaseBackup, Files, LayoutDashboard, LogOut, Plus, ShieldCheck } from 'lucide-react'
+import { useAuth } from '../auth/AuthContext'
+import { Brand } from '../components/Brand'
+
+const navItems = [
+  { to: '/app', label: 'Overview', icon: LayoutDashboard, end: true },
+  { to: '/app/new', label: 'New backup', icon: Plus, end: false },
+  { to: '/app/jobs', label: 'Backup history', icon: Clock3, end: false },
+]
+
+export function AppLayout() {
+  const { username, signOut } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const pageTitle = location.pathname.includes('/new') ? 'Create backup' : location.pathname.includes('/jobs') ? 'Backup history' : 'Overview'
+  const initials = username?.slice(0, 1).toUpperCase() ?? 'A'
+
+  function handleSignOut() {
+    signOut()
+    navigate('/login', { replace: true })
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand"><Brand /></div>
+        <div className="workspace-label">WORKSPACE</div>
+        <div className="workspace-switcher">
+          <span className="workspace-icon"><DatabaseBackup size={18} /></span>
+          <span className="workspace-copy"><strong>Primary server</strong><small>Self-hosted</small></span>
+          <ArrowUpRight size={14} className="muted-icon" />
+        </div>
+        <nav className="side-nav" aria-label="Main navigation">
+          <div className="nav-section-label">MANAGE</div>
+          {navItems.map(({ to, label, icon: Icon, end }) => (
+            <NavLink key={to} to={to} end={end} aria-label={label} title={label} className={({ isActive }) => `nav-link${isActive ? ' nav-link-active' : ''}`}>
+              <Icon size={18} strokeWidth={1.8} />
+              <span>{label}</span>
+              {label === 'New backup' && <span className="nav-plus">+</span>}
+            </NavLink>
+          ))}
+          <div className="nav-section-label nav-section-spaced">SYSTEM</div>
+          <div className="nav-link nav-link-muted" aria-label="Storage overview coming soon">
+            <Files size={18} strokeWidth={1.8} /><span>Storage</span><span className="soon-tag">SOON</span>
+          </div>
+          <div className="nav-link nav-link-muted" aria-label="System activity coming soon">
+            <Activity size={18} strokeWidth={1.8} /><span>Activity</span><span className="soon-tag">SOON</span>
+          </div>
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-security"><ShieldCheck size={16} /><span>Server controls backup access</span></div>
+          <button className="profile-button" onClick={handleSignOut}>
+            <span className="avatar">{initials}</span>
+            <span className="profile-copy"><strong>{username ?? 'Administrator'}</strong><small>Administrator</small></span>
+            <LogOut size={16} className="logout-icon" />
+          </button>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="breadcrumb"><span>Vaultline</span><span className="crumb-separator">/</span><strong>{pageTitle}</strong></div>
+          <div className="topbar-right"><span className="api-indicator"><span className="online-dot" />Session active</span><span className="topbar-divider" /><span className="topbar-avatar">{initials}</span></div>
+        </header>
+        <div className="page-content"><Outlet /></div>
+        <footer className="app-footer"><span><ShieldCheck size={13} /> Sign-in required for API access</span><span>Vaultline Backup <span className="footer-version">v0.1</span></span></footer>
+      </main>
+    </div>
+  )
+}
