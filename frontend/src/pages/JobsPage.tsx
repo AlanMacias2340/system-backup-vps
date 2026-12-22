@@ -21,7 +21,7 @@ export function JobsPage() {
         {query.isError && <Notice>{query.error.message}</Notice>}
         {query.isLoading ? <div className="loading-rows"><span /><span /><span /><span /></div> : <JobTable jobs={jobs} />}
       </section>
-      <div className="footnote-row"><ShieldCheck size={15} /><span>Backup records are stored by the server. Retention and download controls can be added once storage settings are configured.</span></div>
+      <div className="footnote-row"><ShieldCheck size={15} /><span>Scheduled backups keep successful files within the configured time window. Older scheduled files are marked expired after retention removes them.</span></div>
     </div>
   )
 }

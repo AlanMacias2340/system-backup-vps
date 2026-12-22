@@ -1,0 +1,383 @@
+from __future__ import annotations
+
+import json
+import posixpath
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from cryptography.fernet import InvalidToken
+
+from . import config
+from .audit import audit
+from .models import BackupScheduleCreateRequest, DatabaseBackupRequest, SSHBackupRequest
+from .ssh_service import SSHProfileNotFound, SSHServiceError, _fernet, _open_store, get_profile_public
+
+
+class ScheduleNotFound(Exception):
+    pass
+
+
+class ScheduleServiceError(Exception):
+    """Safe, user-facing schedule operation failure."""
+
+
+def _open_schedule_store() -> sqlite3.Connection:
+    connection = _open_store()
+    try:
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS backup_schedules (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                ssh_connection_id TEXT,
+                payload_ciphertext BLOB NOT NULL,
+                frequency TEXT NOT NULL CHECK (frequency IN ('hourly', 'daily')),
+                start_at TEXT NOT NULL,
+                next_run_at TEXT NOT NULL,
+                retention_period INTEGER NOT NULL CHECK (retention_period BETWEEN 1 AND 720),
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                last_run_at TEXT,
+                last_job_id TEXT,
+                last_status TEXT,
+                last_error TEXT
+            )"""
+        )
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(backup_schedules)")}
+        if "retention_period" not in columns:
+            connection.execute(
+                """ALTER TABLE backup_schedules
+                   ADD COLUMN retention_period INTEGER NOT NULL DEFAULT 4
+                   CHECK (retention_period BETWEEN 1 AND 720)"""
+            )
+            if "retention_count" in columns:
+                # Existing count-based limits map naturally to a duration because
+                # those schedules run once per hour or once per day.
+                connection.execute(
+                    "UPDATE backup_schedules SET retention_period = retention_count"
+                )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS scheduled_backup_artifacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                schedule_id TEXT NOT NULL,
+                job_id TEXT NOT NULL UNIQUE,
+                filename TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                size INTEGER NOT NULL
+            )"""
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS ix_backup_schedules_due ON backup_schedules(enabled, next_run_at)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS ix_scheduled_artifacts_retention ON scheduled_backup_artifacts(schedule_id, created_at DESC)"
+        )
+        connection.commit()
+        return connection
+    except sqlite3.Error as exc:
+        connection.close()
+        raise SSHServiceError("Backup schedule storage is not available.") from exc
+
+
+def _utc_iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _interval(frequency: str) -> timedelta:
+    return timedelta(hours=1) if frequency == "hourly" else timedelta(days=1)
+
+
+def _next_occurrence(next_run: datetime, frequency: str, now: datetime) -> datetime:
+    interval = _interval(frequency)
+    if next_run > now:
+        return next_run
+    missed = (now - next_run) // interval + 1
+    return next_run + missed * interval
+
+
+def _public_schedule(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "kind": row["kind"],
+        "frequency": row["frequency"],
+        "start_at": row["start_at"],
+        "next_run_at": row["next_run_at"],
+        "retention_period": row["retention_period"],
+        "enabled": bool(row["enabled"]),
+        "created_at": row["created_at"],
+        "last_run_at": row["last_run_at"],
+        "last_job_id": row["last_job_id"],
+        "last_status": row["last_status"],
+        "last_error": row["last_error"],
+    }
+
+
+def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
+    if isinstance(body.backup, SSHBackupRequest):
+        profile = get_profile_public(body.backup.connection_id)
+        if profile is None:
+            raise SSHProfileNotFound("SSH profile not found.")
+        kind = "ssh"
+        connection_id = str(body.backup.connection_id)
+    elif isinstance(body.backup, DatabaseBackupRequest):
+        kind = "database"
+        connection_id = None
+    else:
+        raise ScheduleServiceError("Unsupported backup schedule type.")
+
+    try:
+        ciphertext = _fernet().encrypt(
+            json.dumps(body.backup.model_dump(mode="json", by_alias=True), separators=(",", ":")).encode("utf-8")
+        )
+    except (TypeError, ValueError) as exc:
+        raise ScheduleServiceError("Could not encrypt the scheduled backup configuration.") from exc
+
+    now = datetime.now(timezone.utc)
+    start_at = body.start_at.astimezone(timezone.utc)
+    schedule_id = uuid4().hex
+    connection = _open_schedule_store()
+    try:
+        columns = {column["name"] for column in connection.execute("PRAGMA table_info(backup_schedules)")}
+        if "retention_count" in columns:
+            # A prior install may still have the original NOT NULL column after
+            # its in-place migration added retention_period.
+            connection.execute(
+                """INSERT INTO backup_schedules
+                   (id, name, kind, ssh_connection_id, payload_ciphertext, frequency,
+                    start_at, next_run_at, retention_count, retention_period, enabled, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                (
+                    schedule_id, body.name, kind, connection_id, ciphertext,
+                    body.frequency, _utc_iso(start_at), _utc_iso(start_at),
+                    min(body.retention_period, 100), body.retention_period, _utc_iso(now),
+                ),
+            )
+        else:
+            connection.execute(
+                """INSERT INTO backup_schedules
+                   (id, name, kind, ssh_connection_id, payload_ciphertext, frequency,
+                    start_at, next_run_at, retention_period, enabled, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                (
+                    schedule_id, body.name, kind, connection_id, ciphertext,
+                    body.frequency, _utc_iso(start_at), _utc_iso(start_at),
+                    body.retention_period, _utc_iso(now),
+                ),
+            )
+        connection.commit()
+        row = connection.execute("SELECT * FROM backup_schedules WHERE id = ?", (schedule_id,)).fetchone()
+        return _public_schedule(row)
+    except sqlite3.Error as exc:
+        connection.rollback()
+        raise SSHServiceError("Could not save the backup schedule.") from exc
+    finally:
+        connection.close()
+
+
+def list_schedules() -> list[dict[str, Any]]:
+    connection = _open_schedule_store()
+    try:
+        rows = connection.execute(
+            "SELECT * FROM backup_schedules ORDER BY enabled DESC, next_run_at, name COLLATE NOCASE"
+        ).fetchall()
+        return [_public_schedule(row) for row in rows]
+    except sqlite3.Error as exc:
+        raise SSHServiceError("Could not read backup schedules.") from exc
+    finally:
+        connection.close()
+
+
+def set_schedule_enabled(schedule_id: str, enabled: bool) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    connection = _open_schedule_store()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT * FROM backup_schedules WHERE id = ?", (schedule_id,)).fetchone()
+        if row is None:
+            raise ScheduleNotFound("Backup schedule not found")
+        next_run = datetime.fromisoformat(row["next_run_at"])
+        if enabled:
+            next_run = _next_occurrence(next_run, row["frequency"], now)
+        connection.execute(
+            "UPDATE backup_schedules SET enabled = ?, next_run_at = ? WHERE id = ?",
+            (int(enabled), _utc_iso(next_run), schedule_id),
+        )
+        connection.commit()
+        updated = connection.execute("SELECT * FROM backup_schedules WHERE id = ?", (schedule_id,)).fetchone()
+        return _public_schedule(updated)
+    except ScheduleNotFound:
+        connection.rollback()
+        raise
+    except sqlite3.Error as exc:
+        connection.rollback()
+        raise SSHServiceError("Could not update the backup schedule.") from exc
+    finally:
+        connection.close()
+
+
+def delete_schedule(schedule_id: str) -> bool:
+    connection = _open_schedule_store()
+    try:
+        cursor = connection.execute("DELETE FROM backup_schedules WHERE id = ?", (schedule_id,))
+        connection.commit()
+        return cursor.rowcount > 0
+    except sqlite3.Error as exc:
+        raise SSHServiceError("Could not delete the backup schedule.") from exc
+    finally:
+        connection.close()
+
+
+def disable_schedules_for_connection(connection_id: str) -> int:
+    connection = _open_schedule_store()
+    try:
+        cursor = connection.execute(
+            """UPDATE backup_schedules
+               SET enabled = 0, last_status = 'paused', last_error = 'Saved SSH connection was deleted.'
+               WHERE ssh_connection_id = ? AND enabled = 1""",
+            (connection_id,),
+        )
+        connection.commit()
+        return cursor.rowcount
+    except sqlite3.Error as exc:
+        raise SSHServiceError("Could not pause schedules for the deleted SSH connection.") from exc
+    finally:
+        connection.close()
+
+
+def claim_due_schedules() -> list[dict[str, Any]]:
+    now = datetime.now(timezone.utc)
+    now_iso = _utc_iso(now)
+    connection = _open_schedule_store()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        rows = connection.execute(
+            "SELECT * FROM backup_schedules WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at",
+            (now_iso,),
+        ).fetchall()
+        claimed: list[dict[str, Any]] = []
+        for row in rows:
+            due = datetime.fromisoformat(row["next_run_at"])
+            next_run = _next_occurrence(due, row["frequency"], now)
+            connection.execute(
+                """UPDATE backup_schedules
+                   SET next_run_at = ?, last_run_at = ?, last_status = 'queued',
+                       last_job_id = NULL, last_error = NULL
+                   WHERE id = ? AND enabled = 1""",
+                (_utc_iso(next_run), now_iso, row["id"]),
+            )
+            record = dict(row)
+            record["next_run_at"] = _utc_iso(next_run)
+            claimed.append(record)
+        connection.commit()
+        return claimed
+    except sqlite3.Error as exc:
+        connection.rollback()
+        raise SSHServiceError("Could not load due backup schedules.") from exc
+    finally:
+        connection.close()
+
+
+def decrypt_schedule_backup(ciphertext: bytes) -> DatabaseBackupRequest | SSHBackupRequest:
+    try:
+        payload = json.loads(_fernet().decrypt(ciphertext).decode("utf-8"))
+        if payload.get("kind") == "database":
+            return DatabaseBackupRequest.model_validate(payload)
+        if payload.get("kind") == "ssh":
+            return SSHBackupRequest.model_validate(payload)
+    except (InvalidToken, ValueError, TypeError, UnicodeDecodeError) as exc:
+        raise ScheduleServiceError("Saved backup configuration cannot be decrypted; check SSH_CREDENTIALS_KEY.") from exc
+    raise ScheduleServiceError("Saved backup configuration is invalid.")
+
+
+def record_schedule_run(schedule_id: str, job_id: str | None, status: str, error: str | None) -> None:
+    connection = _open_schedule_store()
+    try:
+        connection.execute(
+            "UPDATE backup_schedules SET last_job_id = ?, last_status = ?, last_error = ? WHERE id = ?",
+            (job_id, status, error, schedule_id),
+        )
+        connection.commit()
+    except sqlite3.Error as exc:
+        raise SSHServiceError("Could not update backup schedule status.") from exc
+    finally:
+        connection.close()
+
+
+def _safe_output_file(filename: str) -> Path | None:
+    if not filename or posixpath.basename(filename) != filename or filename in {".", ".."}:
+        return None
+    output_dir = config.BACKUP_OUTPUT_DIR.resolve()
+    candidate = (output_dir / filename).resolve()
+    return candidate if candidate.parent == output_dir else None
+
+
+def record_scheduled_artifact(
+    schedule_id: str,
+    job_id: str,
+    filename: str,
+    created_at: str,
+    size: int,
+    frequency: str,
+    retention_period: int,
+) -> list[str]:
+    """Persist the new artifact, then remove artifacts outside its time window."""
+    connection = _open_schedule_store()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            """INSERT INTO scheduled_backup_artifacts (schedule_id, job_id, filename, created_at, size)
+               VALUES (?, ?, ?, ?, ?)""",
+            (schedule_id, job_id, filename, created_at, size),
+        )
+        connection.commit()
+    except sqlite3.Error as exc:
+        connection.rollback()
+        raise SSHServiceError("Could not record the scheduled backup artifact.") from exc
+    finally:
+        connection.close()
+
+    pruned_job_ids: list[str] = []
+    try:
+        connection = _open_schedule_store()
+    except SSHServiceError:
+        audit("scheduled_retention_incomplete", schedule_id=schedule_id, failed_deletions="storage")
+        return pruned_job_ids
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        interval = _interval(frequency) * retention_period
+        cutoff = _utc_iso(datetime.now(timezone.utc) - interval)
+        old_rows = connection.execute(
+            """SELECT id, job_id, filename FROM scheduled_backup_artifacts
+               WHERE schedule_id = ? AND created_at <= ?
+               ORDER BY created_at, id""",
+            (schedule_id, cutoff),
+        ).fetchall()
+        retention_failures = 0
+        for row in old_rows:
+            output_file = _safe_output_file(row["filename"])
+            if output_file is None:
+                retention_failures += 1
+                continue
+            try:
+                output_file.unlink(missing_ok=True)
+            except OSError:
+                retention_failures += 1
+                continue
+            connection.execute("DELETE FROM scheduled_backup_artifacts WHERE id = ?", (row["id"],))
+            pruned_job_ids.append(str(row["job_id"]))
+        connection.commit()
+        if retention_failures:
+            audit("scheduled_retention_incomplete", schedule_id=schedule_id, failed_deletions=retention_failures)
+        for job_id in pruned_job_ids:
+            audit("scheduled_backup_pruned", schedule_id=schedule_id, job_id=job_id)
+        return pruned_job_ids
+    except sqlite3.Error:
+        connection.rollback()
+        audit("scheduled_retention_incomplete", schedule_id=schedule_id, failed_deletions="database")
+        return pruned_job_ids
+    finally:
+        connection.close()

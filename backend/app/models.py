@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
@@ -104,4 +105,49 @@ BackupRequest = Annotated[
     DatabaseBackupRequest | SSHBackupRequest,
     Field(discriminator="kind"),
 ]
+
+
+class BackupScheduleCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: NonEmpty
+    backup: BackupRequest
+    frequency: Literal["hourly", "daily"]
+    start_at: datetime
+    retention_period: int = Field(ge=1, le=720)
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_retention_period(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        normalized = dict(value)
+        if "retention_period" not in normalized:
+            legacy_count = normalized.pop("retention_count", None)
+            if legacy_count is not None:
+                normalized["retention_period"] = legacy_count
+            else:
+                normalized["retention_period"] = 12 if normalized.get("frequency") == "hourly" else 7
+        return normalized
+
+    @field_validator("start_at")
+    @classmethod
+    def start_must_be_timezone_aware_and_future(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Schedule start time must include a timezone")
+        if value.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            raise ValueError("Schedule start time must be in the future")
+        return value
+
+    @model_validator(mode="after")
+    def retention_period_must_fit_frequency(self) -> "BackupScheduleCreateRequest":
+        if self.frequency == "daily" and self.retention_period > 365:
+            raise ValueError("Daily backup retention cannot exceed 365 days")
+        return self
+
+
+class BackupScheduleUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
 

@@ -21,6 +21,33 @@ export type SelectedTable = {
 
 type BackupTableRef = { name: string; schema?: string }
 
+export type BackupPayload = ({ kind: 'database'; tables: BackupTableRef[] } & DatabaseConnection) | { kind: 'ssh'; connection_id: string | number; paths: string[] }
+export type ScheduleFrequency = 'hourly' | 'daily'
+
+export type BackupSchedule = {
+  id: string
+  name: string
+  kind: 'database' | 'ssh'
+  frequency: ScheduleFrequency
+  start_at: string
+  next_run_at: string
+  retention_period: number
+  enabled: boolean
+  created_at: string
+  last_run_at?: string | null
+  last_job_id?: string | null
+  last_status?: string | null
+  last_error?: string | null
+}
+
+export type BackupScheduleInput = {
+  name: string
+  backup: BackupPayload
+  frequency: ScheduleFrequency
+  start_at: string
+  retention_period: number
+}
+
 export type BackupJob = {
   id: string | number
   source?: string
@@ -155,6 +182,31 @@ export async function getBackups(token: string) {
   return Array.isArray(result) ? result : result.jobs
 }
 
+export async function getBackupSchedules(token: string) {
+  return request<BackupSchedule[]>('/api/schedules', token)
+}
+
+export async function createBackupSchedule(token: string, input: BackupScheduleInput) {
+  const backup = input.backup.kind === 'database'
+    ? { ...normalizeConnection(input.backup), kind: input.backup.kind, tables: input.backup.tables }
+    : input.backup
+  return request<BackupSchedule>('/api/schedules', token, {
+    method: 'POST',
+    body: JSON.stringify({ ...input, backup }),
+  })
+}
+
+export async function setBackupScheduleEnabled(token: string, id: string, enabled: boolean) {
+  return request<BackupSchedule>(`/api/schedules/${encodeURIComponent(id)}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled }),
+  })
+}
+
+export async function deleteBackupSchedule(token: string, id: string) {
+  return request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(id)}`, token, { method: 'DELETE' })
+}
+
 export async function downloadBackup(token: string, jobId: string | number) {
   let response: Response
   try {
@@ -181,7 +233,7 @@ export async function downloadBackup(token: string, jobId: string | number) {
 
 export async function createBackup(
   token: string,
-  payload: ({ kind: 'database'; tables: BackupTableRef[] } & DatabaseConnection) | { kind: 'ssh'; connection_id: string | number; paths: string[] },
+  payload: BackupPayload,
 ) {
   const body = payload.kind === 'database'
     ? { ...normalizeConnection(payload), kind: payload.kind, tables: payload.tables }

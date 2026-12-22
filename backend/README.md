@@ -28,6 +28,8 @@ The API refuses to enable authentication with an unchanged sample credential: th
 - `POST /api/backups` — queues a selected-table database backup or an SSH file backup and returns a job.
 - `GET /api/backups` — lists the most recent in-memory jobs.
 - `GET /api/backups/{id}/download` — downloads a completed backup.
+- `POST /api/schedules` and `GET /api/schedules` — save and list encrypted hourly or daily backup configurations.
+- `PATCH /api/schedules/{id}` and `DELETE /api/schedules/{id}` — pause/resume or remove a schedule.
 
 Jobs and status are held in memory for this starter. Restarting the API clears the job list. Backup artifacts stay in `BACKUP_OUTPUT_DIR` until an operator removes them. Each backup job enforces mode `0700` on that directory so other local users cannot traverse the stored artifacts; deploy it on a filesystem with appropriate owner and access controls.
 
@@ -37,6 +39,7 @@ Jobs and status are held in memory for this starter. Restarting the API clears t
 - PostgreSQL backups use `pg_dump` in custom format (`.dump`) and require the `pg_dump` executable on the API host. Set `PG_DUMP_BIN` to a custom path if needed.
 - MySQL backups use `mysqldump` (`.sql`) and require that executable. Set `MYSQLDUMP_BIN` to a custom path if needed.
 - SQL Server backups are selected-table data exports in JSON Lines files inside a ZIP. Each file includes column names and each row as JSON. This is not a full schema, index, constraint, or database backup. `pyodbc` and a compatible Microsoft ODBC driver must be installed on the API host. The export can be large; it streams rows in batches.
+- Scheduled backups retain successful artifacts within the configured time window: hours for hourly schedules and days for daily schedules. Older artifacts are deleted only after a new scheduled backup completes; manual backups are not subject to schedule retention.
 
 SQL Server connections encrypt traffic and validate the server certificate by default. Set `SQLSERVER_TRUST_SERVER_CERTIFICATE=true` only when connecting to a server whose certificate cannot be validated.
 

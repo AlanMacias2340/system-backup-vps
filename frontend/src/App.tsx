@@ -5,6 +5,7 @@ import { LoginPage } from './pages/LoginPage'
 import { NewBackupPage } from './pages/NewBackupPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { JobsPage } from './pages/JobsPage'
+import { SchedulesPage } from './pages/SchedulesPage'
 
 function ProtectedLayout() {
   const { token } = useAuth()
@@ -21,6 +22,7 @@ export default function App() {
         <Route index element={<OverviewPage />} />
         <Route path="new" element={<NewBackupPage />} />
         <Route path="jobs" element={<JobsPage />} />
+        <Route path="schedules" element={<SchedulesPage />} />
       </Route>
       <Route path="*" element={<Navigate to={token ? '/app' : '/login'} replace />} />
     </Routes>

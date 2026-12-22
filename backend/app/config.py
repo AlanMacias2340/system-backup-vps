@@ -54,6 +54,9 @@ INITIAL_ADMIN_USERNAME = os.getenv("INITIAL_ADMIN_USERNAME", "")
 INITIAL_ADMIN_PASSWORD = os.getenv("INITIAL_ADMIN_PASSWORD", "")
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
 ACCESS_TOKEN_MINUTES = _int_env("ACCESS_TOKEN_MINUTES", 60)
+LOGIN_RATE_LIMIT_ATTEMPTS = _int_env("LOGIN_RATE_LIMIT_ATTEMPTS", 8)
+LOGIN_RATE_LIMIT_WINDOW_SECONDS = _int_env("LOGIN_RATE_LIMIT_WINDOW_SECONDS", 300)
+LOGIN_RATE_LIMIT_COOLDOWN_SECONDS = _int_env("LOGIN_RATE_LIMIT_COOLDOWN_SECONDS", 300)
 BACKUP_OUTPUT_DIR = _project_path(os.getenv("BACKUP_OUTPUT_DIR", "./data/exports"))
 CORS_ORIGINS = _csv_env("CORS_ORIGINS", "http://localhost:5173")
 SQLSERVER_ODBC_DRIVER = os.getenv("SQLSERVER_ODBC_DRIVER", "ODBC Driver 18 for SQL Server")
@@ -82,6 +85,12 @@ def validate_auth_configuration() -> None:
         raise RuntimeError("Replace the JWT_SECRET_KEY placeholder in the environment")
     if ACCESS_TOKEN_MINUTES < 1:
         raise RuntimeError("ACCESS_TOKEN_MINUTES must be positive")
+    if min(
+        LOGIN_RATE_LIMIT_ATTEMPTS,
+        LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+        LOGIN_RATE_LIMIT_COOLDOWN_SECONDS,
+    ) < 1:
+        raise RuntimeError("Login rate-limit settings must be positive")
 
 
 def validate_ssh_configuration() -> None:

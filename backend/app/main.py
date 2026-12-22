@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
+from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -9,16 +11,29 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import config
+from .audit import audit
 from .auth import issue_token, require_user
 from .database import list_tables
 from .jobs import create_job, get_job, list_jobs, run_backup
+from .login_throttle import login_throttle
 from .models import (
+    BackupScheduleCreateRequest,
+    BackupScheduleUpdateRequest,
     BackupRequest,
     DatabaseConnection,
     LoginRequest,
     SSHConnectionCreateRequest,
     SSHHostKeyRequest,
 )
+from .schedule_store import (
+    ScheduleNotFound,
+    create_schedule,
+    delete_schedule,
+    disable_schedules_for_connection,
+    list_schedules,
+    set_schedule_enabled,
+)
+from .scheduler import start_scheduler, stop_scheduler
 from .ssh_service import (
     SSHHostKeyMismatch,
     SSHProfileNotFound,
@@ -31,16 +46,26 @@ from .ssh_service import (
 )
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    start_scheduler()
+    try:
+        yield
+    finally:
+        stop_scheduler()
+
+
 app = FastAPI(
     title="Backup Manager API",
     description="Authenticated API for browsing SSH server paths and creating database or file backups.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -49,8 +74,15 @@ app.add_middleware(
 async def sanitize_ssh_validation_errors(request: Request, exc: RequestValidationError):
     # Default validation responses include rejected input values. SSH payloads
     # can contain secrets, so only return a generic field-validation message.
-    if request.url.path.startswith("/api/ssh/"):
-        return JSONResponse(status_code=422, content={"detail": "Invalid SSH request fields"})
+    sensitive_request_paths = (
+        "/api/auth/",
+        "/api/ssh/",
+        "/api/databases/",
+        "/api/backups",
+        "/api/schedules",
+    )
+    if request.url.path.startswith(sensitive_request_paths):
+        return JSONResponse(status_code=422, content={"detail": "Invalid request fields"})
     return await request_validation_exception_handler(request, exc)
 
 
@@ -59,8 +91,27 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _login_client_key(request: Request) -> str:
+    # The bundled Nginx overwrites X-Real-IP. The backend port is not published
+    # to the host, so do not trust the caller-controlled X-Forwarded-For chain.
+    forwarded_peer = request.headers.get("x-real-ip", "")
+    try:
+        return str(ipaddress.ip_address(forwarded_peer))
+    except ValueError:
+        return request.client.host if request.client is not None else "unknown"
+
+
 @app.post("/api/auth/login")
-def login(body: LoginRequest) -> dict[str, str]:
+def login(body: LoginRequest, request: Request) -> dict[str, str]:
+    source_ip = _login_client_key(request)
+    retry_after = login_throttle.retry_after(source_ip)
+    if retry_after:
+        audit("login_throttled")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Try again after the cooldown.",
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         config.validate_auth_configuration()
     except RuntimeError:
@@ -75,7 +126,11 @@ def login(body: LoginRequest) -> dict[str, str]:
         body.password.encode("utf-8"), config.INITIAL_ADMIN_PASSWORD.encode("utf-8")
     )
     if not (user_matches and password_matches):
+        login_throttle.record_failure(source_ip)
+        audit("login_failed")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
+    login_throttle.record_success(source_ip)
+    audit("login_succeeded")
     return {"access_token": issue_token(body.username), "token_type": "bearer"}
 
 
@@ -113,7 +168,9 @@ def ssh_create_connection(
     _: str = Depends(require_user),
 ) -> dict[str, object]:
     try:
-        return create_profile(body)
+        profile = create_profile(body)
+        audit("ssh_profile_created", profile_id=profile["id"])
+        return profile
     except SSHHostKeyMismatch as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except SSHServiceError as exc:
@@ -144,6 +201,11 @@ def ssh_delete_connection(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SSH profile not found")
+    try:
+        disabled_schedules = disable_schedules_for_connection(connection_id)
+    except SSHServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    audit("ssh_profile_deleted", profile_id=connection_id, schedules_disabled=disabled_schedules)
     return {"deleted": True}
 
 
@@ -181,7 +243,58 @@ def start_backup(
     except SSHServiceError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     background_tasks.add_task(run_backup, job.id, body)
+    audit("backup_job_queued", job_id=job.id, backup_type=job.type)
     return job.public()
+
+
+@app.post("/api/schedules", status_code=status.HTTP_201_CREATED)
+def save_schedule(
+    body: BackupScheduleCreateRequest,
+    _: str = Depends(require_user),
+) -> dict[str, object]:
+    try:
+        schedule = create_schedule(body)
+        audit("backup_schedule_created", schedule_id=schedule["id"], frequency=schedule["frequency"])
+        return schedule
+    except (SSHServiceError, ScheduleNotFound) as exc:
+        code = status.HTTP_404_NOT_FOUND if isinstance(exc, ScheduleNotFound) else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=str(exc))
+
+
+@app.get("/api/schedules")
+def schedules(_: str = Depends(require_user)) -> list[dict[str, object]]:
+    try:
+        return list_schedules()
+    except SSHServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+
+@app.patch("/api/schedules/{schedule_id}")
+def update_schedule(
+    schedule_id: str,
+    body: BackupScheduleUpdateRequest,
+    _: str = Depends(require_user),
+) -> dict[str, object]:
+    try:
+        schedule = set_schedule_enabled(schedule_id, body.enabled)
+        audit("backup_schedule_enabled" if body.enabled else "backup_schedule_paused", schedule_id=schedule_id)
+        return schedule
+    except ScheduleNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except SSHServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+
+@app.delete("/api/schedules/{schedule_id}")
+def remove_schedule(schedule_id: str, _: str = Depends(require_user)) -> dict[str, bool]:
+    try:
+        deleted = delete_schedule(schedule_id)
+    except SSHServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup schedule not found")
+    audit("backup_schedule_deleted", schedule_id=schedule_id)
+    return {"deleted": True}
 
 
 @app.get("/api/backups")

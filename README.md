@@ -63,6 +63,12 @@ Compose runs the FastAPI service and an Nginx container that serves the built fr
    docker compose down
    ```
 
+## Scheduled backups and retention
+
+After choosing remote files or database tables, save the selection as an hourly or daily schedule, choose its first run time, and set the retention window. Hourly schedules default to keeping backups from the last 12 hours; daily schedules default to 7 days. The backend stores schedule state in the persistent profile database and encrypts scheduled database credentials with `SSH_CREDENTIALS_KEY`. SSH schedules reuse the selected saved SSH profile. Missed runs are skipped after downtime; the next scheduled run is queued after the service restarts. Retention deletes files outside that schedule's time window only after a new backup succeeds. Manual backups are not pruned by schedule retention.
+
+The login endpoint throttles repeated failures per client IP. If the app is exposed through a reverse proxy, configure that proxy to rate-limit login attempts as well and use HTTPS. Compose binds the web port to loopback by default and does not publish the API port.
+
    `docker compose down` keeps the backup and SSH profile volumes. `docker compose down -v` removes them, including saved SSH profiles and generated artifacts. The backend image includes PostgreSQL and MariaDB dump clients plus Microsoft ODBC Driver 18 for SQL Server; building the images requires access to the package registries.
 
 ## Initial admin account
@@ -71,6 +77,6 @@ The first admin identity is read from `.env` at API startup. `.env` is ignored b
 
 ## Backup access and database support
 
-SSH browsing and backups follow the access granted to the configured SSH/SFTP account. Use a restricted SFTP account or server-side chroot when remote access needs to be limited. Database and SSH backup output is written under `BACKUP_OUTPUT_DIR`. SSH passwords and keys are encrypted in the profile database; generated backup archives are stored as regular files in the backup volume.
+SSH browsing and backups follow the access granted to the configured SSH/SFTP account. Use a dedicated restricted SFTP account or server-side chroot when remote access needs to be limited. Database and SSH backup output is written under `BACKUP_OUTPUT_DIR`. SSH passwords, keys, and scheduled database connection details are encrypted in the persistent profile database; generated backup files are stored in the backup volume.
 
 Database credentials are sent to the API only to inspect or back up the selected database and should not be logged or persisted. PostgreSQL, MySQL, and SQL Server support depends on the corresponding Python driver and, where the selected backup adapter uses native tools, the relevant client utility being installed on the VPS. Confirm the selected database backup format and retention policy before production use.

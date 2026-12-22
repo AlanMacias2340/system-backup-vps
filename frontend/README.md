@@ -20,6 +20,7 @@ The client expects the Python API to provide:
 - `POST /api/databases/tables` with `{ "engine", "host", "port", "database", "username", "password", "schema?" }`, returning `{ "tables": [{ "name", "schema?" }] }`.
 - `GET /api/backups` returning `{ "jobs": [...] }` (a raw job array is also accepted).
 - `POST /api/backups` with `{ "kind": "database", "engine", "host", "port", "database", "username", "password", "schema?", "tables": [{ "name", "schema?" }] }` or `{ "kind": "ssh", "connection_id", "paths": [...] }`.
+- `POST /api/schedules` with `{ "name", "frequency": "hourly" | "daily", "start_at", "retention_period", "backup": <backup request> }`, plus authenticated `GET`, `PATCH`, and `DELETE /api/schedules` routes for schedule management. The retention period is hours for hourly schedules and days for daily schedules.
 - `POST /api/ssh/host-key` with `{ "host", "port" }`, returning `{ "fingerprint" }`.
 - `POST /api/ssh/connections` with `{ "name", "host", "port", "username", "auth_method", "password?", "private_key?", "passphrase?", "host_key_fingerprint" }`, returning saved connection metadata. Browsing starts from the SFTP root and is limited by the SSH account's remote permissions.
 - `GET /api/ssh/connections` returning metadata only; `DELETE /api/ssh/connections/{id}` removes a saved profile.

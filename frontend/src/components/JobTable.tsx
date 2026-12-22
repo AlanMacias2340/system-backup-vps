@@ -5,7 +5,7 @@ import { downloadBackup, formatBytes, formatDate, type BackupJob } from '../lib/
 
 function Status({ status }: { status: string }) {
   const normalized = status.toLowerCase()
-  const tone = normalized === 'completed' || normalized === 'success' ? 'success' : normalized === 'failed' || normalized === 'error' ? 'danger' : normalized === 'running' ? 'running' : 'pending'
+  const tone = normalized === 'completed' || normalized === 'success' ? 'success' : normalized === 'failed' || normalized === 'error' ? 'danger' : normalized === 'running' ? 'running' : normalized === 'expired' ? 'expired' : 'pending'
   const label = normalized === 'success' ? 'Completed' : status.charAt(0).toUpperCase() + status.slice(1)
   return <span className={`status-pill status-${tone}`}><i />{label}</span>
 }

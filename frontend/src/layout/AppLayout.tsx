@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import { Activity, ArrowUpRight, Clock3, DatabaseBackup, Files, LayoutDashboard, LogOut, Plus, ShieldCheck } from 'lucide-react'
+import { Activity, ArrowUpRight, CalendarClock, Clock3, DatabaseBackup, Files, LayoutDashboard, LogOut, Plus, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { Brand } from '../components/Brand'
 
@@ -7,13 +7,14 @@ const navItems = [
   { to: '/app', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/app/new', label: 'New backup', icon: Plus, end: false },
   { to: '/app/jobs', label: 'Backup history', icon: Clock3, end: false },
+  { to: '/app/schedules', label: 'Schedules', icon: CalendarClock, end: false },
 ]
 
 export function AppLayout() {
   const { username, signOut } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const pageTitle = location.pathname.includes('/new') ? 'Create backup' : location.pathname.includes('/jobs') ? 'Backup history' : 'Overview'
+  const pageTitle = location.pathname.includes('/new') ? 'Create backup' : location.pathname.includes('/jobs') ? 'Backup history' : location.pathname.includes('/schedules') ? 'Backup schedules' : 'Overview'
   const initials = username?.slice(0, 1).toUpperCase() ?? 'A'
 
   function handleSignOut() {

@@ -1,11 +1,11 @@
 import { useCallback, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams, useNavigate } from 'react-router'
-import { ArrowLeft, ArrowRight, Check, Database, DatabaseBackup, Info, Loader2, LockKeyhole, RefreshCw, Server, ShieldCheck, Table2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarClock, Check, Database, DatabaseBackup, Info, Loader2, LockKeyhole, RefreshCw, Server, ShieldCheck, Table2 } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { Notice } from '../components/Notice'
 import { SSHSourcePanel, type SshBackupSelection } from '../components/SSHSourcePanel'
-import { createBackup, getTables, type DatabaseConnection, type Engine, type SelectedTable } from '../lib/api'
+import { createBackup, createBackupSchedule, getTables, type BackupPayload, type DatabaseConnection, type Engine, type ScheduleFrequency, type SelectedTable } from '../lib/api'
 
 type SourceMode = 'database' | 'ssh'
 
@@ -19,6 +19,17 @@ function engineLabel(engine: Engine) {
   return engine === 'postgres' ? 'PostgreSQL' : engine === 'mysql' ? 'MySQL' : 'SQL Server'
 }
 
+function toLocalDateTimeInput(date: Date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, 16)
+}
+
+function defaultScheduleStart() {
+  const date = new Date(Date.now() + 5 * 60_000)
+  date.setSeconds(0, 0)
+  return toLocalDateTimeInput(date)
+}
+
 export function NewBackupPage() {
   const { token } = useAuth()
   const queryClient = useQueryClient()
@@ -28,19 +39,43 @@ export function NewBackupPage() {
   const [connection, setConnection] = useState<DatabaseConnection>({ engine: 'postgres', host: '', port: 5432, database: '', username: '', password: '', schema: '' })
   const [selectedTables, setSelectedTables] = useState<SelectedTable[]>([])
   const [sshSelection, setSshSelection] = useState<SshBackupSelection | null>(null)
+  const [scheduleName, setScheduleName] = useState('')
+  const [scheduleFrequency, setScheduleFrequency] = useState<ScheduleFrequency>('daily')
+  const [scheduleStartAt, setScheduleStartAt] = useState(defaultScheduleStart)
+  const [retentionPeriod, setRetentionPeriod] = useState('7')
   const updateSshSelection = useCallback((selection: SshBackupSelection | null) => setSshSelection(selection), [])
+
+  function selectedBackup(): BackupPayload {
+    if (mode === 'database') {
+      return { ...connection, kind: 'database', tables: selectedTables.map(({ name, schema }) => schema ? { name, schema } : { name }) }
+    }
+    if (!sshSelection) throw new Error('Choose an SSH connection and remote paths first.')
+    return { kind: 'ssh', connection_id: sshSelection.connectionId, paths: sshSelection.paths }
+  }
 
   const tablesMutation = useMutation({
     mutationFn: () => getTables(token!, connection),
     onSuccess: () => setSelectedTables([]),
   })
   const backupMutation = useMutation({
-    mutationFn: () => mode === 'database'
-      ? createBackup(token!, { ...connection, kind: 'database', tables: selectedTables.map(({ name, schema }) => schema ? { name, schema } : { name }) })
-      : createBackup(token!, { kind: 'ssh', connection_id: sshSelection!.connectionId, paths: sshSelection!.paths }),
+    mutationFn: () => createBackup(token!, selectedBackup()),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['backups'] })
       navigate('/app/jobs')
+    },
+  })
+  const scheduleMutation = useMutation({
+    mutationFn: () => createBackupSchedule(token!, {
+      name: scheduleName.trim(),
+      backup: selectedBackup(),
+      frequency: scheduleFrequency,
+      start_at: new Date(scheduleStartAt).toISOString(),
+      retention_period: Number(retentionPeriod),
+    }),
+    onSuccess: async () => {
+      setConnection((current) => ({ ...current, password: '' }))
+      await queryClient.invalidateQueries({ queryKey: ['schedules'] })
+      navigate('/app/schedules')
     },
   })
 
@@ -63,6 +98,16 @@ export function NewBackupPage() {
   }
 
   const canCreate = mode === 'database' ? selectedTables.length > 0 : Boolean(sshSelection?.connectionId && sshSelection.paths.length > 0)
+  const retentionValue = Number(retentionPeriod)
+  const retentionMax = scheduleFrequency === 'hourly' ? 720 : 365
+  const retentionUnit = scheduleFrequency === 'hourly' ? 'hours' : 'days'
+  const canSchedule = canCreate
+    && Boolean(scheduleName.trim())
+    && Number.isInteger(retentionValue)
+    && retentionValue >= 1
+    && retentionValue <= retentionMax
+    && Number.isFinite(new Date(scheduleStartAt).getTime())
+    && new Date(scheduleStartAt).getTime() > Date.now()
   const portPlaceholder = defaultPorts[connection.engine]
 
   return (
@@ -122,6 +167,21 @@ export function NewBackupPage() {
             <div className="review-summary"><span className={`review-icon${mode === 'database' ? ' review-icon-db' : ' review-icon-ssh'}`}>{mode === 'database' ? <Database size={18} /> : <Server size={18} />}</span><div className="review-copy"><strong>{mode === 'database' ? (connection.database || 'Database backup') : (sshSelection?.connectionName || 'SSH backup')}</strong><small>{mode === 'database' ? `${engineLabel(connection.engine)}${connection.host ? ` · ${connection.host}` : ''}` : (sshSelection?.paths.slice(0, 2).join(', ') || 'Choose a saved connection and select remote paths')}</small></div><span className="review-count">{mode === 'database' ? `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}` : `${sshSelection?.paths.length ?? 0} ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`}</span></div>
             {backupMutation.isError && <Notice>{backupMutation.error.message}</Notice>}
             <div className="create-row"><div className="create-assurance"><ShieldCheck size={15} /><span>Your selection will be processed by the backup server.</span></div><button className="button button-primary" onClick={() => backupMutation.mutate()} disabled={!canCreate || backupMutation.isPending}>{backupMutation.isPending ? <><Loader2 size={16} className="spin" /> Starting…</> : <>Start backup <ArrowRight size={16} /></>}</button></div>
+          </section>
+
+          <section className="setup-card schedule-config-card">
+            <div className="setup-step-row"><span className="step-number"><CalendarClock size={16} /></span><div><h2>Save a backup schedule</h2><p>Run this same selection automatically and retain backups for a time window.</p></div></div>
+            <form className="schedule-config-form" onSubmit={(event) => { event.preventDefault(); scheduleMutation.mutate() }}>
+              <div className="form-grid schedule-config-grid">
+                <div className="form-field"><label className="field-label" htmlFor="schedule-name">Schedule name</label><input id="schedule-name" required maxLength={255} value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} placeholder="Nightly production backup" autoComplete="off" /></div>
+                <div className="form-field"><label className="field-label" htmlFor="schedule-frequency">Repeat</label><select id="schedule-frequency" value={scheduleFrequency} onChange={(event) => { const frequency = event.target.value as ScheduleFrequency; setScheduleFrequency(frequency); setRetentionPeriod(frequency === 'hourly' ? '12' : '7') }}><option value="hourly">Every hour</option><option value="daily">Every day</option></select></div>
+                <div className="form-field"><label className="field-label" htmlFor="schedule-start">First run</label><input id="schedule-start" type="datetime-local" required min={toLocalDateTimeInput(new Date(Date.now() + 60_000))} value={scheduleStartAt} onChange={(event) => setScheduleStartAt(event.target.value)} /></div>
+                <div className="form-field"><label className="field-label" htmlFor="schedule-retention">Keep backups for ({retentionUnit})</label><input id="schedule-retention" type="number" required min="1" max={retentionMax} value={retentionPeriod} onChange={(event) => setRetentionPeriod(event.target.value)} /></div>
+              </div>
+              <p className="schedule-config-note"><LockKeyhole size={14} /> Database credentials are encrypted for scheduled runs. Older backups are removed only after a new scheduled backup succeeds.</p>
+              {scheduleMutation.isError && <Notice>{scheduleMutation.error.message}</Notice>}
+              <div className="create-row schedule-save-row"><div className="create-assurance"><CalendarClock size={15} /><span>Run {scheduleFrequency === 'hourly' ? 'every hour' : 'every day'}; keep backups from the last {retentionValue >= 1 && retentionValue <= retentionMax ? retentionValue : '—'} {retentionUnit}.</span></div><button className="button button-primary" type="submit" disabled={!canSchedule || scheduleMutation.isPending}>{scheduleMutation.isPending ? <><Loader2 size={16} className="spin" /> Saving schedule…</> : <>Save schedule <ArrowRight size={16} /></>}</button></div>
+            </form>
           </section>
         </div>
 
