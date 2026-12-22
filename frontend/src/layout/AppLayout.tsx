@@ -1,11 +1,10 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import { Activity, ArrowUpRight, CalendarClock, Clock3, DatabaseBackup, Files, LayoutDashboard, LogOut, Plus, ShieldCheck } from 'lucide-react'
+import { Activity, CalendarClock, Clock3, DatabaseBackup, Files, LayoutDashboard, LogOut, Plus, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { Brand } from '../components/Brand'
 
 const navItems = [
   { to: '/app', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/app/new', label: 'New backup', icon: Plus, end: false },
   { to: '/app/jobs', label: 'Backup history', icon: Clock3, end: false },
   { to: '/app/schedules', label: 'Schedules', icon: CalendarClock, end: false },
 ]
@@ -30,22 +29,25 @@ export function AppLayout() {
         <div className="workspace-switcher">
           <span className="workspace-icon"><DatabaseBackup size={18} /></span>
           <span className="workspace-copy"><strong>Primary server</strong><small>Self-hosted</small></span>
-          <ArrowUpRight size={14} className="muted-icon" />
+          <span className="workspace-status"><span aria-hidden="true" />Connected</span>
         </div>
         <nav className="side-nav" aria-label="Main navigation">
-          <div className="nav-section-label">MANAGE</div>
+          <NavLink to="/app/new" end aria-label="New backup" title="New backup" className={({ isActive }) => `nav-link nav-link-create${isActive ? ' nav-link-active' : ''}`}>
+            <Plus size={18} strokeWidth={2} />
+            <span>New backup</span>
+          </NavLink>
+          <div className="nav-section-label">YOUR WORKSPACE</div>
           {navItems.map(({ to, label, icon: Icon, end }) => (
             <NavLink key={to} to={to} end={end} aria-label={label} title={label} className={({ isActive }) => `nav-link${isActive ? ' nav-link-active' : ''}`}>
               <Icon size={18} strokeWidth={1.8} />
               <span>{label}</span>
-              {label === 'New backup' && <span className="nav-plus">+</span>}
             </NavLink>
           ))}
           <div className="nav-section-label nav-section-spaced">SYSTEM</div>
-          <div className="nav-link nav-link-muted" aria-label="Storage overview coming soon">
+          <div className="nav-link nav-link-muted" aria-label="Storage overview coming soon" title="Storage overview coming soon">
             <Files size={18} strokeWidth={1.8} /><span>Storage</span><span className="soon-tag">SOON</span>
           </div>
-          <div className="nav-link nav-link-muted" aria-label="System activity coming soon">
+          <div className="nav-link nav-link-muted" aria-label="System activity coming soon" title="System activity coming soon">
             <Activity size={18} strokeWidth={1.8} /><span>Activity</span><span className="soon-tag">SOON</span>
           </div>
         </nav>
