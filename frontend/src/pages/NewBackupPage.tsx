@@ -42,7 +42,7 @@ export function NewBackupPage() {
   const [scheduleName, setScheduleName] = useState('')
   const [scheduleFrequency, setScheduleFrequency] = useState<ScheduleFrequency>('daily')
   const [scheduleStartAt, setScheduleStartAt] = useState(defaultScheduleStart)
-  const [retentionPeriod, setRetentionPeriod] = useState('7')
+  const [retentionPeriod, setRetentionPeriod] = useState('1')
   const updateSshSelection = useCallback((selection: SshBackupSelection | null) => setSshSelection(selection), [])
 
   function selectedBackup(): BackupPayload {
@@ -99,7 +99,7 @@ export function NewBackupPage() {
 
   const canCreate = mode === 'database' ? selectedTables.length > 0 : Boolean(sshSelection?.connectionId && sshSelection.paths.length > 0)
   const retentionValue = Number(retentionPeriod)
-  const retentionMax = scheduleFrequency === 'hourly' ? 720 : 365
+  const retentionMax = scheduleFrequency === 'hourly' ? 12 : 7
   const retentionUnit = scheduleFrequency === 'hourly' ? 'hours' : 'days'
   const canSchedule = canCreate
     && Boolean(scheduleName.trim())
@@ -174,7 +174,7 @@ export function NewBackupPage() {
             <form className="schedule-config-form" onSubmit={(event) => { event.preventDefault(); scheduleMutation.mutate() }}>
               <div className="form-grid schedule-config-grid">
                 <div className="form-field"><label className="field-label" htmlFor="schedule-name">Schedule name</label><input id="schedule-name" required maxLength={255} value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} placeholder="Nightly production backup" autoComplete="off" /></div>
-                <div className="form-field"><label className="field-label" htmlFor="schedule-frequency">Repeat</label><select id="schedule-frequency" value={scheduleFrequency} onChange={(event) => { const frequency = event.target.value as ScheduleFrequency; setScheduleFrequency(frequency); setRetentionPeriod(frequency === 'hourly' ? '12' : '7') }}><option value="hourly">Every hour</option><option value="daily">Every day</option></select></div>
+                <div className="form-field"><label className="field-label" htmlFor="schedule-frequency">Repeat</label><select id="schedule-frequency" value={scheduleFrequency} onChange={(event) => { const frequency = event.target.value as ScheduleFrequency; setScheduleFrequency(frequency); setRetentionPeriod('1') }}><option value="hourly">Every hour</option><option value="daily">Every day</option></select></div>
                 <div className="form-field"><label className="field-label" htmlFor="schedule-start">First run</label><input id="schedule-start" type="datetime-local" required min={toLocalDateTimeInput(new Date(Date.now() + 60_000))} value={scheduleStartAt} onChange={(event) => setScheduleStartAt(event.target.value)} /></div>
                 <div className="form-field"><label className="field-label" htmlFor="schedule-retention">Keep backups for ({retentionUnit})</label><input id="schedule-retention" type="number" required min="1" max={retentionMax} value={retentionPeriod} onChange={(event) => setRetentionPeriod(event.target.value)} /></div>
               </div>

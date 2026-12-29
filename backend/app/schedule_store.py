@@ -60,6 +60,15 @@ def _open_schedule_store() -> sqlite3.Connection:
                     "UPDATE backup_schedules SET retention_period = retention_count"
                 )
         connection.execute(
+            """UPDATE backup_schedules
+               SET retention_period = CASE frequency
+                   WHEN 'hourly' THEN MIN(retention_period, 12)
+                   ELSE MIN(retention_period, 7)
+               END
+               WHERE (frequency = 'hourly' AND retention_period > 12)
+                  OR (frequency = 'daily' AND retention_period > 7)"""
+        )
+        connection.execute(
             """CREATE TABLE IF NOT EXISTS scheduled_backup_artifacts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schedule_id TEXT NOT NULL,

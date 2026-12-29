@@ -114,7 +114,7 @@ class BackupScheduleCreateRequest(BaseModel):
     backup: BackupRequest
     frequency: Literal["hourly", "daily"]
     start_at: datetime
-    retention_period: int = Field(ge=1, le=720)
+    retention_period: int = Field(ge=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -127,7 +127,7 @@ class BackupScheduleCreateRequest(BaseModel):
             if legacy_count is not None:
                 normalized["retention_period"] = legacy_count
             else:
-                normalized["retention_period"] = 12 if normalized.get("frequency") == "hourly" else 7
+                normalized["retention_period"] = 1
         return normalized
 
     @field_validator("start_at")
@@ -141,8 +141,10 @@ class BackupScheduleCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def retention_period_must_fit_frequency(self) -> "BackupScheduleCreateRequest":
-        if self.frequency == "daily" and self.retention_period > 365:
-            raise ValueError("Daily backup retention cannot exceed 365 days")
+        retention_max = 12 if self.frequency == "hourly" else 7
+        retention_unit = "hours" if self.frequency == "hourly" else "days"
+        if self.retention_period > retention_max:
+            raise ValueError(f"{self.frequency.capitalize()} backup retention cannot exceed {retention_max} {retention_unit}")
         return self
 
 

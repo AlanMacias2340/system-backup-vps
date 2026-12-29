@@ -42,6 +42,8 @@ A backup management application with a React, Vite, and TypeScript frontend and 
 
 Compose runs the FastAPI service and an Nginx container that serves the built frontend and proxies `/api` requests. The API is private to the Compose network. Generated artifacts are stored in the persistent `backup_artifacts` volume, and SSH profiles are stored in `ssh_profile_data`.
 
+After configuring `.env`, run `./update.sh` from the project directory to refresh base images and dependencies, build the app, run the backend health test, and start the system. The script leaves the services running in the background. If the configured web port is busy, pass another port, for example `WEB_PORT=8181 ./update.sh`. Use `docker compose logs -f` to watch the services and `docker compose down` to stop them.
+
 1. Copy `.env.example` to `.env`, set the initial admin password and JWT key, and generate `SSH_CREDENTIALS_KEY` as described above. The API does not need local backup source mounts; remote file access is provided through each saved SSH/SFTP connection.
 
 2. Build and start the stack:
@@ -65,7 +67,7 @@ Compose runs the FastAPI service and an Nginx container that serves the built fr
 
 ## Scheduled backups and retention
 
-After choosing remote files or database tables, save the selection as an hourly or daily schedule, choose its first run time, and set the retention window. Hourly schedules default to keeping backups from the last 12 hours; daily schedules default to 7 days. The backend stores schedule state in the persistent profile database and encrypts scheduled database credentials with `SSH_CREDENTIALS_KEY`. SSH schedules reuse the selected saved SSH profile. Missed runs are skipped after downtime; the next scheduled run is queued after the service restarts. Retention deletes files outside that schedule's time window only after a new backup succeeds. Manual backups are not pruned by schedule retention.
+After choosing remote files or database tables, save the selection as an hourly or daily schedule, choose its first run time, and set the retention window. Retention starts at 1 hour or 1 day and can be set up to a maximum of 12 hours for hourly schedules or 7 days for daily schedules. The backend stores schedule state in the persistent profile database and encrypts scheduled database credentials with `SSH_CREDENTIALS_KEY`. SSH schedules reuse the selected saved SSH profile. Missed runs are skipped after downtime; the next scheduled run is queued after the service restarts. Retention deletes files outside that schedule's time window only after a new backup succeeds. Manual backups are not pruned by schedule retention.
 
 The login endpoint throttles repeated failures per client IP. If the app is exposed through a reverse proxy, configure that proxy to rate-limit login attempts as well and use HTTPS. Compose binds the web port to loopback by default and does not publish the API port.
 

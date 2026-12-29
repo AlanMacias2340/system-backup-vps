@@ -39,7 +39,7 @@ Jobs and status are held in memory for this starter. Restarting the API clears t
 - PostgreSQL backups use `pg_dump` in custom format (`.dump`) and require the `pg_dump` executable on the API host. Set `PG_DUMP_BIN` to a custom path if needed.
 - MySQL backups use `mysqldump` (`.sql`) and require that executable. Set `MYSQLDUMP_BIN` to a custom path if needed.
 - SQL Server backups are selected-table data exports in JSON Lines files inside a ZIP. Each file includes column names and each row as JSON. This is not a full schema, index, constraint, or database backup. `pyodbc` and a compatible Microsoft ODBC driver must be installed on the API host. The export can be large; it streams rows in batches.
-- Scheduled backups retain successful artifacts within the configured time window: hours for hourly schedules and days for daily schedules. Older artifacts are deleted only after a new scheduled backup completes; manual backups are not subject to schedule retention.
+- Scheduled backups retain successful artifacts within the configured time window: 1–12 hours for hourly schedules and 1–7 days for daily schedules. Older artifacts are deleted only after a new scheduled backup completes; manual backups are not subject to schedule retention.
 
 SQL Server connections encrypt traffic and validate the server certificate by default. Set `SQLSERVER_TRUST_SERVER_CERTIFICATE=true` only when connecting to a server whose certificate cannot be validated.
 
