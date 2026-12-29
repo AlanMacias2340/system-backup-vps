@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import posixpath
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -147,6 +148,9 @@ def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
 
     now = datetime.now(timezone.utc)
     start_at = body.start_at.astimezone(timezone.utc)
+    schedule_name = body.name
+    if not re.search(r"-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}-utc$", schedule_name):
+        schedule_name = f"{schedule_name}-{now.strftime('%Y-%m-%d-%H-%M-%S-utc')}"
     schedule_id = uuid4().hex
     connection = _open_schedule_store()
     try:
@@ -160,7 +164,7 @@ def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
                     start_at, next_run_at, retention_count, retention_period, enabled, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                 (
-                    schedule_id, body.name, kind, connection_id, ciphertext,
+                    schedule_id, schedule_name, kind, connection_id, ciphertext,
                     body.frequency, _utc_iso(start_at), _utc_iso(start_at),
                     min(body.retention_period, 100), body.retention_period, _utc_iso(now),
                 ),
@@ -172,7 +176,7 @@ def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
                     start_at, next_run_at, retention_period, enabled, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                 (
-                    schedule_id, body.name, kind, connection_id, ciphertext,
+                    schedule_id, schedule_name, kind, connection_id, ciphertext,
                     body.frequency, _utc_iso(start_at), _utc_iso(start_at),
                     body.retention_period, _utc_iso(now),
                 ),

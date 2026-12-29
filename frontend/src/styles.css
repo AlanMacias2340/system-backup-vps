@@ -600,6 +600,9 @@ a.nav-link { cursor: pointer; }
 }
 .schedule-config-form { display: grid; gap: 14px; }
 .schedule-config-grid { grid-template-columns: minmax(180px, 1.3fr) minmax(125px, .8fr) minmax(190px, 1.1fr) minmax(100px, .7fr); align-items: end; }
+.schedule-name-result-row { display: grid; grid-template-columns: 86px minmax(0, 1fr); align-items: start; gap: 10px; padding: 10px 12px; border: 1px solid #e2ebe6; border-radius: 8px; background: #f8fbf9; }
+.schedule-name-result-label { padding-top: 2px; color: #718480; font-size: 9px; font-weight: 700; letter-spacing: .08em; }
+.schedule-name-result-value { min-width: 0; color: #34504a; font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
 .schedule-config-note { display: flex; align-items: center; gap: 8px; margin: 0; color: #718480; font-size: 11px; line-height: 1.5; }
 .schedule-config-note svg { flex: 0 0 auto; color: #34796d; }
 .schedule-save-row { margin-top: 1px; }

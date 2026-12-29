@@ -30,6 +30,17 @@ function defaultScheduleStart() {
   return toLocalDateTimeInput(date)
 }
 
+function normalizeScheduleName(name: string) {
+  return name.trim().toLowerCase().replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+}
+
+function buildScheduleNameResult(name: string, createdAt = new Date()) {
+  const normalizedName = normalizeScheduleName(name)
+  if (!normalizedName) return ''
+  const timestamp = `${createdAt.toISOString().slice(0, 19).replace('T', '-').replace(/:/g, '-')}-utc`
+  return `${normalizedName}-${timestamp}`
+}
+
 export function NewBackupPage() {
   const { token } = useAuth()
   const queryClient = useQueryClient()
@@ -40,6 +51,7 @@ export function NewBackupPage() {
   const [selectedTables, setSelectedTables] = useState<SelectedTable[]>([])
   const [sshSelection, setSshSelection] = useState<SshBackupSelection | null>(null)
   const [scheduleName, setScheduleName] = useState('')
+  const [scheduleNameResult, setScheduleNameResult] = useState('')
   const [scheduleFrequency, setScheduleFrequency] = useState<ScheduleFrequency>('daily')
   const [scheduleStartAt, setScheduleStartAt] = useState(defaultScheduleStart)
   const [retentionPeriod, setRetentionPeriod] = useState('1')
@@ -65,8 +77,8 @@ export function NewBackupPage() {
     },
   })
   const scheduleMutation = useMutation({
-    mutationFn: () => createBackupSchedule(token!, {
-      name: scheduleName.trim(),
+    mutationFn: (name: string) => createBackupSchedule(token!, {
+      name,
       backup: selectedBackup(),
       frequency: scheduleFrequency,
       start_at: new Date(scheduleStartAt).toISOString(),
@@ -102,7 +114,7 @@ export function NewBackupPage() {
   const retentionMax = scheduleFrequency === 'hourly' ? 12 : 7
   const retentionUnit = scheduleFrequency === 'hourly' ? 'hours' : 'days'
   const canSchedule = canCreate
-    && Boolean(scheduleName.trim())
+    && Boolean(normalizeScheduleName(scheduleName))
     && Number.isInteger(retentionValue)
     && retentionValue >= 1
     && retentionValue <= retentionMax
@@ -171,13 +183,14 @@ export function NewBackupPage() {
 
           <section className="setup-card schedule-config-card">
             <div className="setup-step-row"><span className="step-number"><CalendarClock size={16} /></span><div><h2>Save a backup schedule</h2><p>Run this same selection automatically and retain backups for a time window.</p></div></div>
-            <form className="schedule-config-form" onSubmit={(event) => { event.preventDefault(); scheduleMutation.mutate() }}>
+            <form className="schedule-config-form" onSubmit={(event) => { event.preventDefault(); const nameResult = buildScheduleNameResult(scheduleName); setScheduleNameResult(nameResult); scheduleMutation.mutate(nameResult) }}>
               <div className="form-grid schedule-config-grid">
-                <div className="form-field"><label className="field-label" htmlFor="schedule-name">Schedule name</label><input id="schedule-name" required maxLength={255} value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} placeholder="Nightly production backup" autoComplete="off" /></div>
+                <div className="form-field"><label className="field-label" htmlFor="schedule-name">Schedule name</label><input id="schedule-name" required maxLength={231} value={scheduleName} onChange={(event) => { const name = event.target.value.toLowerCase().replace(/\s+/g, '-'); setScheduleName(name); setScheduleNameResult(buildScheduleNameResult(name)) }} autoComplete="off" /></div>
                 <div className="form-field"><label className="field-label" htmlFor="schedule-frequency">Repeat</label><select id="schedule-frequency" value={scheduleFrequency} onChange={(event) => { const frequency = event.target.value as ScheduleFrequency; setScheduleFrequency(frequency); setRetentionPeriod('1') }}><option value="hourly">Every hour</option><option value="daily">Every day</option></select></div>
                 <div className="form-field"><label className="field-label" htmlFor="schedule-start">First run</label><input id="schedule-start" type="datetime-local" required min={toLocalDateTimeInput(new Date(Date.now() + 60_000))} value={scheduleStartAt} onChange={(event) => setScheduleStartAt(event.target.value)} /></div>
                 <div className="form-field"><label className="field-label" htmlFor="schedule-retention">Keep backups for ({retentionUnit})</label><input id="schedule-retention" type="number" required min="1" max={retentionMax} value={retentionPeriod} onChange={(event) => setRetentionPeriod(event.target.value)} /></div>
               </div>
+              <div className="schedule-name-result-row"><span className="schedule-name-result-label">NAME RESULT</span><code className="schedule-name-result-value">{scheduleNameResult || '—'}</code></div>
               <p className="schedule-config-note"><LockKeyhole size={14} /> Database credentials are encrypted for scheduled runs. Older backups are removed only after a new scheduled backup succeeds.</p>
               {scheduleMutation.isError && <Notice>{scheduleMutation.error.message}</Notice>}
               <div className="create-row schedule-save-row"><div className="create-assurance"><CalendarClock size={15} /><span>Run {scheduleFrequency === 'hourly' ? 'every hour' : 'every day'}; keep backups from the last {retentionValue >= 1 && retentionValue <= retentionMax ? retentionValue : '—'} {retentionUnit}.</span></div><button className="button button-primary" type="submit" disabled={!canSchedule || scheduleMutation.isPending}>{scheduleMutation.isPending ? <><Loader2 size={16} className="spin" /> Saving schedule…</> : <>Save schedule <ArrowRight size={16} /></>}</button></div>
