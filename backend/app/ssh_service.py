@@ -414,8 +414,10 @@ def browse_remote(profile_id: str, requested_path: str | None) -> dict[str, Any]
             else:
                 continue
             remote_path = posixpath.join(directory, name)
-            canonical = _canonical_remote_path(sftp, remote_path)
-            item: dict[str, Any] = {"name": name, "path": canonical, "type": kind}
+            # directory is already canonical, and listdir_attr supplied this
+            # entry's type without following links. Joining the validated name
+            # avoids one extra SFTP round trip per item in large directories.
+            item: dict[str, Any] = {"name": name, "path": remote_path, "type": kind}
             if kind == "file" and entry.st_size is not None:
                 item["size"] = entry.st_size
             entries.append(item)

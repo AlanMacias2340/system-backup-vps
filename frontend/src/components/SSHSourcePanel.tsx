@@ -81,6 +81,7 @@ export function SSHSourcePanel({ token, onSelectionChange }: SshSourcePanelProps
     queryKey: ['ssh-files', selectedConnectionId, browsePath],
     queryFn: () => getSshFiles(token, activeProfile!.id, browsePath || undefined),
     enabled: Boolean(activeProfile),
+    staleTime: 10_000,
   })
   const canCheckFingerprint = draft.host.trim().length > 0 && Number.isInteger(draft.port) && draft.port > 0 && draft.port <= 65535
   const canSave = Boolean(draft.name.trim() && draft.host.trim() && draft.username.trim() && canCheckFingerprint && fingerprint && fingerprintConfirmed && !hostKeyMutation.isPending && !saving && !privateKeyLoading && (draft.auth_method === 'password' ? password.length > 0 : privateKey.length > 0))
