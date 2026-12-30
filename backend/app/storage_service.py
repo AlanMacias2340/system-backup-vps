@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -16,6 +18,29 @@ from .ssh_service import SSHServiceError, _fernet, _open_store
 GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 _GOOGLE_DRIVE_CONNECTION_ID = "google-drive"
 _OAUTH_STATE_TTL = timedelta(minutes=10)
+_logger = logging.getLogger("backup_manager.storage")
+
+
+def _safe_oauth_error_code(value: Any) -> str:
+    """Return a short OAuth error identifier without logging arbitrary input."""
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", value):
+        return value
+    return "unknown"
+
+
+def _log_oauth_exception(stage: str, exc: Exception) -> None:
+    """Log useful token-exchange diagnostics without exception text or secrets."""
+    error_code = _safe_oauth_error_code(getattr(exc, "error", None))
+    status_code = getattr(exc, "status_code", None)
+    if not isinstance(status_code, int) or not 100 <= status_code <= 599:
+        status_code = "unknown"
+    _logger.warning(
+        "google_drive_oauth_failed stage=%s exception_type=%s oauth_error=%s http_status=%s",
+        stage,
+        type(exc).__name__,
+        error_code,
+        status_code,
+    )
 
 
 class GoogleDriveServiceError(Exception):
@@ -68,11 +93,13 @@ def _client_config() -> dict[str, Any]:
     }
 
 
-def _flow(state: str) -> Flow:
+def _flow(state: str, code_verifier: str | None = None) -> Flow:
     flow = Flow.from_client_config(
         _client_config(),
         scopes=[GOOGLE_DRIVE_SCOPE],
         state=state,
+        code_verifier=code_verifier,
+        autogenerate_code_verifier=code_verifier is None,
     )
     flow.redirect_uri = _redirect_uri()
     return flow
@@ -102,9 +129,17 @@ def _open_storage_store() -> sqlite3.Connection:
         connection.execute(
             """CREATE TABLE IF NOT EXISTS google_drive_oauth_states (
                 state TEXT PRIMARY KEY,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                code_verifier_ciphertext BLOB
             )"""
         )
+        state_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(google_drive_oauth_states)")
+        }
+        if "code_verifier_ciphertext" not in state_columns:
+            connection.execute(
+                "ALTER TABLE google_drive_oauth_states ADD COLUMN code_verifier_ciphertext BLOB"
+            )
         connection.commit()
         return connection
     except sqlite3.Error as exc:
@@ -190,7 +225,8 @@ def save_google_drive_oauth_config(client_id: str, client_secret: str | None) ->
 def begin_google_drive_connection() -> str:
     state = secrets.token_urlsafe(32)
     try:
-        authorization_url, returned_state = _flow(state).authorization_url(
+        flow = _flow(state)
+        authorization_url, returned_state = flow.authorization_url(
             access_type="offline",
             include_granted_scopes="true",
             prompt="consent",
@@ -199,8 +235,12 @@ def begin_google_drive_connection() -> str:
         raise
     except Exception as exc:
         raise GoogleDriveServiceError("Could not start Google Drive authorization.") from exc
-    if not returned_state:
+    if not returned_state or not flow.code_verifier:
         raise GoogleDriveServiceError("Could not prepare Google Drive authorization.")
+    try:
+        code_verifier_ciphertext = _fernet().encrypt(flow.code_verifier.encode("ascii"))
+    except (UnicodeEncodeError, SSHServiceError) as exc:
+        raise GoogleDriveServiceError("Google Drive credential encryption is not configured correctly.") from exc
 
     now = datetime.now(timezone.utc)
     connection = _open_storage_store()
@@ -208,8 +248,9 @@ def begin_google_drive_connection() -> str:
         expired_before = _utc_iso(now - _OAUTH_STATE_TTL)
         connection.execute("DELETE FROM google_drive_oauth_states WHERE created_at < ?", (expired_before,))
         connection.execute(
-            "INSERT INTO google_drive_oauth_states (state, created_at) VALUES (?, ?)",
-            (returned_state, _utc_iso(now)),
+            """INSERT INTO google_drive_oauth_states
+               (state, created_at, code_verifier_ciphertext) VALUES (?, ?, ?)""",
+            (returned_state, _utc_iso(now), code_verifier_ciphertext),
         )
         connection.commit()
         return authorization_url
@@ -220,12 +261,12 @@ def begin_google_drive_connection() -> str:
         connection.close()
 
 
-def _consume_oauth_state(state: str) -> None:
+def _consume_oauth_state(state: str) -> str:
     connection = _open_storage_store()
     try:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
-            "SELECT created_at FROM google_drive_oauth_states WHERE state = ?",
+            "SELECT created_at, code_verifier_ciphertext FROM google_drive_oauth_states WHERE state = ?",
             (state,),
         ).fetchone()
         connection.execute("DELETE FROM google_drive_oauth_states WHERE state = ?", (state,))
@@ -245,6 +286,18 @@ def _consume_oauth_state(state: str) -> None:
             raise ValueError("expired OAuth state")
     except (TypeError, ValueError) as exc:
         raise GoogleDriveServiceError("Google Drive authorization expired or could not be verified.") from exc
+
+    if not row["code_verifier_ciphertext"]:
+        raise GoogleDriveServiceError("Google Drive authorization state is incomplete. Start the connection again.")
+    try:
+        code_verifier = _fernet().decrypt(row["code_verifier_ciphertext"]).decode("ascii")
+        if not code_verifier:
+            raise ValueError("empty OAuth code verifier")
+        return code_verifier
+    except (InvalidToken, UnicodeDecodeError, ValueError, TypeError) as exc:
+        raise GoogleDriveServiceError("Google Drive authorization state could not be verified.") from exc
+    except SSHServiceError as exc:
+        raise GoogleDriveServiceError("Google Drive credential encryption is not configured correctly.") from exc
 
 
 def _existing_refresh_token() -> str | None:
@@ -273,19 +326,26 @@ def _existing_refresh_token() -> str | None:
 def finish_google_drive_connection(state: str | None, code: str | None, error: str | None) -> None:
     if not state:
         raise GoogleDriveServiceError("Google Drive authorization expired or could not be verified.")
-    _consume_oauth_state(state)
+    code_verifier = _consume_oauth_state(state)
     if error or not code:
+        _logger.warning(
+            "google_drive_oauth_failed stage=google_callback oauth_error=%s code_present=%s",
+            _safe_oauth_error_code(error),
+            bool(code),
+        )
         raise GoogleDriveServiceError("Google Drive authorization was not completed.")
 
     try:
-        flow = _flow(state)
+        flow = _flow(state, code_verifier)
         flow.fetch_token(code=code)
         refresh_token = flow.credentials.refresh_token or _existing_refresh_token()
     except GoogleDriveServiceError:
         raise
     except Exception as exc:
+        _log_oauth_exception("token_exchange", exc)
         raise GoogleDriveServiceError("Could not complete Google Drive authorization.") from exc
     if not refresh_token:
+        _logger.warning("google_drive_oauth_failed stage=refresh_token reason=missing_offline_refresh_token")
         raise GoogleDriveServiceError("Google did not provide offline access. Reconnect and approve the requested access.")
 
     try:

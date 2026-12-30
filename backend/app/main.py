@@ -283,7 +283,14 @@ def google_drive_callback(
     try:
         finish_google_drive_connection(state, code, error)
         result = "connected"
-    except GoogleDriveServiceError:
+        logging.getLogger("backup_manager.storage").info("google_drive_oauth_callback_succeeded")
+    except GoogleDriveServiceError as exc:
+        # Service errors contain only fixed, user-facing diagnostics. Never log
+        # callback query values such as the authorization code or OAuth state.
+        logging.getLogger("backup_manager.storage").warning(
+            "google_drive_oauth_callback_failed reason=%s",
+            str(exc),
+        )
         result = "error"
     return RedirectResponse(
         f"{config.PUBLIC_APP_URL}/app/storage?google_drive={result}",
