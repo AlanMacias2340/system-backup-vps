@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Cloud, ExternalLink, Loader2, Save, ShieldCheck, Unplug } from 'lucide-react'
+import { Check, Cloud, Copy, ExternalLink, Loader2, Save, ShieldCheck, Unplug } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { Notice } from '../components/Notice'
 import { beginGoogleDriveConnection, disconnectGoogleDrive, formatDate, getGoogleDriveStorageStatus, saveGoogleDriveConfiguration } from '../lib/api'
@@ -11,6 +11,7 @@ export function StoragePage() {
   const [callbackResult, setCallbackResult] = useState<string | null>(null)
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
+  const [redirectCopyState, setRedirectCopyState] = useState<'copied' | 'failed' | null>(null)
   const [isSavingConfig, setIsSavingConfig] = useState(false)
   const [saveConfigError, setSaveConfigError] = useState('')
   const statusQuery = useQuery({
@@ -44,6 +45,41 @@ export function StoragePage() {
 
   function disconnect() {
     if (window.confirm('Disconnect Google Drive from this backup server?')) disconnectMutation.mutate()
+  }
+
+  async function copyRedirectUrl() {
+    const redirectUrl = status?.redirect_uri
+    if (!redirectUrl) return
+
+    let copied = false
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(redirectUrl)
+        copied = true
+      }
+    } catch {
+      // Try the fallback for browsers that block clipboard access.
+    }
+
+    if (!copied) {
+      const textArea = document.createElement('textarea')
+      textArea.value = redirectUrl
+      textArea.setAttribute('readonly', '')
+      textArea.style.position = 'fixed'
+      textArea.style.opacity = '0'
+      document.body.append(textArea)
+      try {
+        textArea.select()
+        copied = document.execCommand('copy')
+      } catch {
+        copied = false
+      } finally {
+        textArea.remove()
+      }
+    }
+
+    setRedirectCopyState(copied ? 'copied' : 'failed')
+    window.setTimeout(() => setRedirectCopyState(null), 2000)
   }
 
   async function saveConfiguration(event: FormEvent<HTMLFormElement>) {
@@ -85,7 +121,7 @@ export function StoragePage() {
           <div className="storage-form-heading"><strong>OAuth app credentials</strong><small>Copy these values from your Google Cloud OAuth client.</small></div>
           <div className="storage-config-row"><label className="field-label" htmlFor="google-client-id">Client ID</label><input id="google-client-id" type="text" required maxLength={512} autoComplete="off" spellCheck={false} disabled={statusQuery.isLoading || isSavingConfig} value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Google OAuth client ID" /></div>
           <div className="storage-config-row"><label className="field-label" htmlFor="google-client-secret">Client secret</label><div className="storage-config-control"><input id="google-client-secret" type="password" required={secretRequired} maxLength={4096} autoComplete="new-password" disabled={statusQuery.isLoading || isSavingConfig} value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} placeholder={status?.configured ? 'Saved on server; leave blank to keep it' : 'Google OAuth client secret'} /><small>The backend encrypts this value. It is cleared from the form after saving.</small></div></div>
-          <div className="storage-config-row storage-redirect-row"><span className="field-label">OAuth redirect URL</span><div className="storage-config-control"><code>{statusQuery.isLoading ? 'Loading…' : status?.redirect_uri ?? 'Unavailable — set PUBLIC_APP_URL in the backend environment.'}</code><small>Register this URL under Authorized redirect URIs for your Google OAuth client.</small></div></div>
+          <div className="storage-config-row storage-redirect-row"><span className="field-label">OAuth redirect URL</span><div className="storage-config-control"><div className="storage-redirect-value"><code>{statusQuery.isLoading ? 'Loading…' : status?.redirect_uri ?? 'Unavailable — set PUBLIC_APP_URL in the backend environment.'}</code><button type="button" className="button button-secondary" onClick={() => void copyRedirectUrl()} disabled={!status?.redirect_uri}><Copy size={13} />{redirectCopyState === 'copied' ? 'Copied' : redirectCopyState === 'failed' ? 'Copy failed' : 'Copy URL'}</button></div><small>Register this URL under Authorized redirect URIs for your Google OAuth client.</small></div></div>
           {status && !status.configured && <small className="storage-config-help">A valid SSH_CREDENTIALS_KEY and PUBLIC_APP_URL must be set in the backend environment.</small>}
           <div className="storage-config-actions"><small>The client secret is never returned to the browser.</small><button type="submit" className="button button-secondary" disabled={!clientId.trim() || isSavingConfig || connectMutation.isPending || disconnectMutation.isPending}>
             {isSavingConfig ? <><Loader2 size={14} className="spin" /> Saving…</> : <><Save size={14} /> Save credentials</>}
