@@ -58,26 +58,19 @@ After configuring `.env`, run `./update.sh` from the project directory to refres
 
    For remote filesystem backups, create an SSH profile in the UI with the server host/IP, port, username, and either its password or private key file. The private key is sent to the API over the app connection and saved encrypted in the persistent `ssh_profile_data` volume; `SSH_CREDENTIALS_KEY` in `.env` is required to decrypt it. The default web port binds to loopback; use HTTPS when exposing the UI remotely. The UI shows the server's SSH host-key fingerprint. Verify it with the server administrator over a trusted channel before confirming it; for example, on the server console run `sudo ssh-keygen -lf /etc/ssh/ssh_host_*.pub` and compare the matching SHA256 fingerprint. A fingerprint fetched over the network alone is not independent verification. The saved fingerprint is checked on every SSH connection. The API uses SFTP and does not run remote shell commands. Browsing starts at the SSH account's SFTP root and can select any path that account can access; use a restricted SFTP account or server-side chroot if you need to limit its reach.
 
-## VPS Nginx site
+## VPS Caddy site
 
-The host Nginx template in `deploy/nginx/site.conf.example` accepts a domain and its `www` name on port 80 and proxies requests to the Compose frontend at `127.0.0.1:8181`. Replace every `your-domain.example` placeholder with your own hostnames before installing it. Keep `WEB_BIND_ADDRESS=127.0.0.1` and `WEB_PORT=8181` in `.env` so the app is reachable by host Nginx but not published directly to the network. The DNS A/AAAA records for both names must point to the VPS.
+This project can share a Docker network with an existing Caddy container. Set `CADDY_DOCKER_NETWORK` in `.env` to the network attached to that container. The frontend joins that network, and the Caddy site block in `deploy/caddy/Caddyfile.example` proxies to `frontend:80`. Keep `WEB_BIND_ADDRESS=127.0.0.1` and `WEB_PORT=8181` in `.env`. Point both DNS A/AAAA records at the VPS and allow inbound ports 80 and 443; Caddy obtains and renews HTTPS certificates automatically.
 
-Install and enable the site on the VPS:
-
-```sh
-sudo cp deploy/nginx/site.conf.example /etc/nginx/sites-available/your-domain
-sudo ln -s /etc/nginx/sites-available/your-domain /etc/nginx/sites-enabled/your-domain
-sudo nginx -t
-sudo systemctl reload nginx
-```
-
-After replacing the example names and confirming the HTTP site works, issue a certificate for both hostnames and let Certbot configure HTTPS and the HTTP-to-HTTPS redirect:
+Add the site block from the template to the Caddyfile mounted in the existing Caddy container. Replace both example hostnames and preserve the other site blocks. Then connect the frontend to the shared network and reload Caddy:
 
 ```sh
-sudo certbot --nginx -d your-domain.example -d www.your-domain.example
+docker compose up -d
+docker exec <caddy-container> caddy validate --config /etc/caddy/Caddyfile
+docker exec <caddy-container> caddy reload --config /etc/caddy/Caddyfile
 ```
 
-Set `PUBLIC_APP_URL=https://your-domain.example` and `CORS_ORIGINS=https://your-domain.example,https://www.your-domain.example` in `.env`, then restart the stack with `docker compose up -d`. Register the Google OAuth callback URI using the canonical URL shown under the Google Drive connection settings.
+Set `PUBLIC_APP_URL=https://your-domain.example` and `CORS_ORIGINS=https://your-domain.example,https://www.your-domain.example` in `.env`. Register the Google OAuth callback URI using the canonical URL shown under the Google Drive connection settings.
 
 3. View logs or stop the services:
 

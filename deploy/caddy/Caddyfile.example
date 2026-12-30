@@ -1,0 +1,4 @@
+# Replace the example hostnames with your own before installing this site.
+your-domain.example, www.your-domain.example {
+	reverse_proxy frontend:80
+}

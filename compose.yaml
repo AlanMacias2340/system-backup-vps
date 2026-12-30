@@ -54,6 +54,9 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    networks:
+      - default
+      - caddy_proxy
     ports:
       - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
     restart: unless-stopped
@@ -63,3 +66,8 @@ services:
 volumes:
   backup_artifacts:
   ssh_profile_data:
+
+networks:
+  caddy_proxy:
+    external: true
+    name: ${CADDY_DOCKER_NETWORK:-caddy_proxy}
