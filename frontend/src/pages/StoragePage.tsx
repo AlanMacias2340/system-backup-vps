@@ -29,6 +29,15 @@ export function StoragePage() {
   })
   const status = statusQuery.data
   const secretRequired = !status?.configured || status.client_id !== clientId.trim()
+  const connectionLabel = status?.connected
+    ? 'Connected'
+    : status?.connection_status === 'authorization_required'
+      ? 'Reconnect needed'
+      : status?.connection_status === 'access_denied'
+        ? 'Access denied'
+        : status?.connection_status === 'verification_unavailable'
+          ? 'Could not verify'
+          : 'Not connected'
 
   useEffect(() => {
     setClientId(status?.client_id ?? '')
@@ -110,12 +119,15 @@ export function StoragePage() {
       {callbackResult === 'connected' && <Notice tone="success">Google Drive is connected.</Notice>}
       {callbackResult === 'error' && <Notice>Google Drive authorization did not finish. Check the OAuth settings and try again.</Notice>}
       {statusQuery.isError && <Notice>{statusQuery.error.message}</Notice>}
+      {status?.connection_status === 'authorization_required' && <Notice>Google Drive authorization is no longer valid. Reconnect the Google account.</Notice>}
+      {status?.connection_status === 'access_denied' && <Notice>Google Drive denied access. Check that the Drive API is enabled and the OAuth settings are correct.</Notice>}
+      {status?.connection_status === 'verification_unavailable' && <Notice>Could not verify Google Drive access. Check the server connection and try again.</Notice>}
       {saveConfigError && <Notice>{saveConfigError}</Notice>}
       {connectMutation.isError && <Notice>{connectMutation.error.message}</Notice>}
       {disconnectMutation.isError && <Notice>{disconnectMutation.error.message}</Notice>}
 
       <section className="recent-card storage-card">
-        <div className="section-heading"><div><div className="eyebrow">CLOUD PROVIDER</div><h2>Google Drive</h2></div><span className={`storage-connection-status${status?.connected ? ' storage-connection-connected' : ''}`}>{statusQuery.isLoading ? <Loader2 size={13} className="spin" /> : status?.connected ? <><Check size={13} /> Connected</> : 'Not connected'}</span></div>
+        <div className="section-heading"><div><div className="eyebrow">CLOUD PROVIDER</div><h2>Google Drive</h2></div><span className={`storage-connection-status${status?.connected ? ' storage-connection-connected' : ''}`}>{statusQuery.isLoading ? <Loader2 size={13} className="spin" /> : status?.connected ? <><Check size={13} /> Connected</> : connectionLabel}</span></div>
         <div className="storage-intro"><span className="storage-provider-icon"><Cloud size={20} /></span><p>Enter the OAuth app credentials, then connect the Google account that will own files created by this app.</p></div>
         <form className="storage-config-form" onSubmit={saveConfiguration}>
           <div className="storage-form-heading"><strong>OAuth app credentials</strong><small>Copy these values from your Google Cloud OAuth client.</small></div>
@@ -131,7 +143,7 @@ export function StoragePage() {
           <div className="storage-account-copy"><strong>Google account</strong><small>{status?.connected && status.connected_at ? `Connected ${formatDate(status.connected_at)}` : 'Authorize access to this Google Drive account.'}</small></div>
           <div className="storage-provider-actions">
             <button type="button" className="button button-primary" onClick={() => connectMutation.mutate()} disabled={!status?.configured || statusQuery.isLoading || connectMutation.isPending || isSavingConfig || disconnectMutation.isPending}>
-              {connectMutation.isPending ? <><Loader2 size={15} className="spin" /> Opening Google…</> : <><ExternalLink size={15} /> {status?.connected ? 'Reconnect' : 'Connect Google Drive'}</>}
+              {connectMutation.isPending ? <><Loader2 size={15} className="spin" /> Opening Google…</> : <><ExternalLink size={15} /> {status?.connected || status?.connection_status === 'authorization_required' || status?.connection_status === 'access_denied' ? 'Reconnect' : 'Connect Google Drive'}</>}
             </button>
             {status?.connected && <button type="button" className="button button-secondary" onClick={disconnect} disabled={disconnectMutation.isPending || connectMutation.isPending || isSavingConfig}>
               {disconnectMutation.isPending ? <Loader2 size={14} className="spin" /> : <Unplug size={14} />} Disconnect

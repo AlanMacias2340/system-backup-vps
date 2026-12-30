@@ -46,6 +46,7 @@ export type BackupSchedule = {
 export type GoogleDriveStorageStatus = {
   configured: boolean
   connected: boolean
+  connection_status: 'not_configured' | 'not_connected' | 'connected' | 'authorization_required' | 'access_denied' | 'verification_unavailable'
   connected_at: string | null
   client_id: string | null
   redirect_uri: string | null

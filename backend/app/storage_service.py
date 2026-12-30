@@ -9,7 +9,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from cryptography.fernet import InvalidToken
+from google.auth.exceptions import RefreshError
+from google.auth.transport.requests import AuthorizedSession, Request
 from google_auth_oauthlib.flow import Flow
+from google.oauth2.credentials import Credentials
 
 from . import config
 from .ssh_service import SSHServiceError, _fernet, _open_store
@@ -45,6 +48,14 @@ def _log_oauth_exception(stage: str, exc: Exception) -> None:
 
 class GoogleDriveServiceError(Exception):
     """Safe, user-facing Google Drive connection failure."""
+
+
+class GoogleDriveAccessError(GoogleDriveServiceError):
+    """A safe connection-check result that can be shown without leaking Google responses."""
+
+    def __init__(self, status: str, message: str):
+        super().__init__(message)
+        self.status = status
 
 
 def _utc_iso(value: datetime) -> str:
@@ -91,6 +102,62 @@ def _client_config() -> dict[str, Any]:
             "redirect_uris": [redirect_uri],
         }
     }
+
+
+def _verify_google_drive_access(refresh_token: str) -> None:
+    """Refresh the saved grant and make a minimal Drive API request."""
+    web_config = _client_config()["web"]
+    credentials = Credentials(
+        token=None,
+        refresh_token=refresh_token,
+        token_uri=web_config["token_uri"],
+        client_id=web_config["client_id"],
+        client_secret=web_config["client_secret"],
+        scopes=[GOOGLE_DRIVE_SCOPE],
+    )
+    try:
+        credentials.refresh(Request(timeout=5))
+    except RefreshError as exc:
+        response = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None)
+        if status_code in (400, 401):
+            raise GoogleDriveAccessError(
+                "authorization_required",
+                "Google Drive authorization is no longer valid. Reconnect the Google account.",
+            ) from exc
+        raise GoogleDriveAccessError(
+            "verification_unavailable",
+            "Could not verify access to Google Drive. Check the server connection and try again.",
+        ) from exc
+    except Exception as exc:
+        raise GoogleDriveAccessError(
+            "verification_unavailable",
+            "Could not verify access to Google Drive. Check the server connection and try again.",
+        ) from exc
+
+    try:
+        with AuthorizedSession(credentials) as session:
+            response = session.get(
+                "https://www.googleapis.com/drive/v3/files",
+                params={"pageSize": 1, "fields": "files(id)"},
+                timeout=5,
+            )
+    except Exception as exc:
+        raise GoogleDriveAccessError(
+            "verification_unavailable",
+            "Could not verify access to Google Drive. Check the server connection and try again.",
+        ) from exc
+
+    if response.status_code in (401, 403):
+        raise GoogleDriveAccessError(
+            "access_denied",
+            "Google Drive denied the requested access. Check the Drive API and OAuth settings.",
+        )
+    if not response.ok:
+        raise GoogleDriveAccessError(
+            "verification_unavailable",
+            "Could not verify access to Google Drive. Check the server connection and try again.",
+        )
 
 
 def _flow(state: str, code_verifier: str | None = None) -> Flow:
@@ -169,12 +236,29 @@ def get_google_drive_status() -> dict[str, Any]:
             _decrypt_client_secret(config_row["client_secret_ciphertext"])
         except GoogleDriveServiceError:
             configured = False
+    connection_status = "not_configured" if not configured else "not_connected"
+    if connection_row is not None and configured:
+        try:
+            refresh_token = _existing_refresh_token()
+            if not refresh_token:
+                raise GoogleDriveAccessError(
+                    "authorization_required",
+                    "Google Drive authorization is no longer valid. Reconnect the Google account.",
+                )
+            _verify_google_drive_access(refresh_token)
+            connection_status = "connected"
+        except GoogleDriveAccessError as exc:
+            connection_status = exc.status
+        except GoogleDriveServiceError:
+            connection_status = "authorization_required"
+
     return {
         "configured": configured,
         "client_id": config_row["client_id"] if config_row is not None else None,
         "redirect_uri": f"{config.PUBLIC_APP_URL}/api/storage/google-drive/callback" if config.PUBLIC_APP_URL else None,
-        "connected": bool(connection_row is not None and configured),
-        "connected_at": connection_row["connected_at"] if connection_row is not None and configured else None,
+        "connected": connection_status == "connected",
+        "connection_status": connection_status,
+        "connected_at": connection_row["connected_at"] if connection_status == "connected" else None,
     }
 
 
@@ -347,6 +431,8 @@ def finish_google_drive_connection(state: str | None, code: str | None, error: s
     if not refresh_token:
         _logger.warning("google_drive_oauth_failed stage=refresh_token reason=missing_offline_refresh_token")
         raise GoogleDriveServiceError("Google did not provide offline access. Reconnect and approve the requested access.")
+
+    _verify_google_drive_access(refresh_token)
 
     try:
         ciphertext = _fernet().encrypt(
