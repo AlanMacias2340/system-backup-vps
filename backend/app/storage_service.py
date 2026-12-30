@@ -48,6 +48,37 @@ def _log_oauth_exception(stage: str, exc: Exception) -> None:
     )
 
 
+def _log_drive_verification_failure(
+    stage: str,
+    exc: Exception | None = None,
+    status_code: int | None = None,
+) -> None:
+    """Log safe details for a Drive status check without logging response data."""
+    if exc is not None:
+        response = getattr(exc, "response", None)
+        exception_status = getattr(exc, "status_code", None)
+        response_status = getattr(response, "status_code", None)
+        if isinstance(exception_status, int):
+            status_code = exception_status
+        elif isinstance(response_status, int):
+            status_code = response_status
+        exception_type = type(exc).__name__
+        error_code = _safe_oauth_error_code(getattr(exc, "error", None))
+    else:
+        exception_type = "none"
+        error_code = "unknown"
+
+    if not isinstance(status_code, int) or not 100 <= status_code <= 599:
+        status_code = "unknown"
+    _logger.warning(
+        "google_drive_verification_failed stage=%s exception_type=%s oauth_error=%s http_status=%s",
+        stage,
+        exception_type,
+        error_code,
+        status_code,
+    )
+
+
 class GoogleDriveServiceError(Exception):
     """Safe, user-facing Google Drive connection failure."""
 
@@ -124,8 +155,15 @@ def _authorized_drive_session(refresh_token: str | None = None) -> AuthorizedSes
         scopes=[GOOGLE_DRIVE_SCOPE],
     )
     try:
-        credentials.refresh(Request(timeout=5))
+        request = Request()
+
+        def request_with_timeout(*args: Any, **kwargs: Any) -> Any:
+            kwargs.setdefault("timeout", 5)
+            return request(*args, **kwargs)
+
+        credentials.refresh(request_with_timeout)
     except RefreshError as exc:
+        _log_drive_verification_failure("token_refresh", exc)
         response = getattr(exc, "response", None)
         status_code = getattr(response, "status_code", None)
         if status_code in (400, 401):
@@ -138,6 +176,7 @@ def _authorized_drive_session(refresh_token: str | None = None) -> AuthorizedSes
             "Could not verify access to Google Drive. Check the server connection and try again.",
         ) from exc
     except Exception as exc:
+        _log_drive_verification_failure("token_refresh", exc)
         raise GoogleDriveAccessError(
             "verification_unavailable",
             "Could not verify access to Google Drive. Check the server connection and try again.",
@@ -157,17 +196,20 @@ def _verify_google_drive_access(refresh_token: str) -> None:
                 timeout=5,
             )
     except Exception as exc:
+        _log_drive_verification_failure("drive_api", exc)
         raise GoogleDriveAccessError(
             "verification_unavailable",
             "Could not verify access to Google Drive. Check the server connection and try again.",
         ) from exc
 
     if response.status_code in (401, 403):
+        _log_drive_verification_failure("drive_api", status_code=response.status_code)
         raise GoogleDriveAccessError(
             "access_denied",
             "Google Drive denied the requested access. Check the Drive API and OAuth settings.",
         )
     if not response.ok:
+        _log_drive_verification_failure("drive_api", status_code=response.status_code)
         raise GoogleDriveAccessError(
             "verification_unavailable",
             "Could not verify access to Google Drive. Check the server connection and try again.",

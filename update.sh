@@ -19,6 +19,15 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
+if [[ "${1:-}" == "backend" ]]; then
+  echo "Rebuilding and restarting the backend..."
+  docker compose build --pull --no-cache backend
+  docker compose up -d --no-deps backend
+  echo "Backend restarted. Open Storage in the app to trigger the Google Drive check, then inspect diagnostics with:"
+  echo "docker compose logs -f backend"
+  exit 0
+fi
+
 echo "Updating dependencies and rebuilding the application images..."
 docker compose build --pull --no-cache
 
