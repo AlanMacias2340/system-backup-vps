@@ -43,6 +43,14 @@ export type BackupSchedule = {
   failed_runs: number
 }
 
+export type GoogleDriveStorageStatus = {
+  configured: boolean
+  connected: boolean
+  connected_at: string | null
+  client_id: string | null
+  redirect_uri: string | null
+}
+
 export type BackupScheduleInput = {
   name: string
   backup: BackupPayload
@@ -217,6 +225,25 @@ export async function setBackupScheduleEnabled(token: string, id: string, enable
 
 export async function deleteBackupSchedule(token: string, id: string) {
   return request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(id)}`, token, { method: 'DELETE' })
+}
+
+export function getGoogleDriveStorageStatus(token: string) {
+  return request<GoogleDriveStorageStatus>('/api/storage/google-drive', token)
+}
+
+export function saveGoogleDriveConfiguration(token: string, configuration: { client_id: string; client_secret?: string }) {
+  return request<GoogleDriveStorageStatus>('/api/storage/google-drive/configuration', token, {
+    method: 'POST',
+    body: JSON.stringify(configuration),
+  })
+}
+
+export function beginGoogleDriveConnection(token: string) {
+  return request<{ authorization_url: string }>('/api/storage/google-drive/authorize', token, { method: 'POST' })
+}
+
+export function disconnectGoogleDrive(token: string) {
+  return request<{ disconnected: boolean }>('/api/storage/google-drive', token, { method: 'DELETE' })
 }
 
 export async function downloadBackup(token: string, jobId: string | number) {

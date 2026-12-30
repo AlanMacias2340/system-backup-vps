@@ -71,6 +71,12 @@ After choosing remote files or database tables, save the selection as an hourly 
 
 The login endpoint throttles repeated failures per client IP. If the app is exposed through a reverse proxy, configure that proxy to rate-limit login attempts as well and use HTTPS. Compose binds the web port to loopback by default and does not publish the API port.
 
+## Google Drive connection
+
+The Storage page lets the operator enter the Google OAuth client ID and client secret, then starts a Google account authorization flow. Enable the Drive API in Google Cloud, create a Web application OAuth client, and register the redirect URI shown on the Storage page. `PUBLIC_APP_URL` stays in the backend environment and is used to build that callback; its Compose default is `http://localhost:8080`. For local Vite development, set `PUBLIC_APP_URL=http://localhost:5173` so the callback passes through Vite's `/api` proxy.
+
+The app requests the narrow `drive.file` scope. The backend encrypts the client secret and offline refresh token with `SSH_CREDENTIALS_KEY`; neither value is kept in browser storage. For an external OAuth app, Google's Testing publishing status expires authorizations after seven days; move the consent configuration out of Testing before relying on long-running scheduled Drive access. See Google's [OAuth web-server flow](https://developers.google.com/identity/protocols/oauth2/web-server), [Drive scope guide](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), and [app audience guidance](https://support.google.com/cloud/answer/15549945).
+
    `docker compose down` keeps the backup and SSH profile volumes. `docker compose down -v` removes them, including saved SSH profiles and generated artifacts. The backend image includes PostgreSQL and MariaDB dump clients plus Microsoft ODBC Driver 18 for SQL Server; building the images requires access to the package registries.
 
 ## Initial admin account

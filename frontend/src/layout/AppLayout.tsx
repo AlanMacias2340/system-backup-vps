@@ -15,7 +15,7 @@ export function AppLayout() {
   const navigate = useNavigate()
   const location = useLocation()
   const [theme, setTheme] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
-  const pageTitle = location.pathname.includes('/new') ? 'Create backup' : location.pathname.includes('/jobs') ? 'Backup history' : location.pathname.includes('/schedules') ? 'Backup schedules' : 'Overview'
+  const pageTitle = location.pathname.includes('/new') ? 'Create backup' : location.pathname.includes('/jobs') ? 'Backup history' : location.pathname.includes('/schedules') ? 'Backup schedules' : location.pathname.includes('/storage') ? 'Storage' : 'Overview'
   const initials = username?.slice(0, 1).toUpperCase() ?? 'A'
 
   function toggleTheme() {
@@ -57,9 +57,9 @@ export function AppLayout() {
             </NavLink>
           ))}
           <div className="nav-section-label nav-section-spaced">SYSTEM</div>
-          <div className="nav-link nav-link-muted" aria-label="Storage overview coming soon" title="Storage overview coming soon">
-            <Files size={18} strokeWidth={1.8} /><span>Storage</span><span className="soon-tag">SOON</span>
-          </div>
+          <NavLink to="/app/storage" aria-label="Storage" title="Storage" className={({ isActive }) => `nav-link${isActive ? ' nav-link-active' : ''}`}>
+            <Files size={18} strokeWidth={1.8} /><span>Storage</span>
+          </NavLink>
           <div className="nav-link nav-link-muted" aria-label="System activity coming soon" title="System activity coming soon">
             <Activity size={18} strokeWidth={1.8} /><span>Activity</span><span className="soon-tag">SOON</span>
           </div>

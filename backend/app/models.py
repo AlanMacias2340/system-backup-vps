@@ -55,6 +55,27 @@ class SSHHostKeyRequest(BaseModel):
     port: int = Field(default=22, ge=1, le=65535)
 
 
+class GoogleDriveOAuthConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: str = Field(min_length=1, max_length=512)
+    client_secret: str | None = Field(default=None, max_length=4096)
+
+    @field_validator("client_id")
+    @classmethod
+    def client_id_must_not_be_blank(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Google OAuth client ID is required")
+        return normalized
+
+    @field_validator("client_secret")
+    @classmethod
+    def normalize_optional_client_secret(cls, value: str | None) -> str | None:
+        normalized = value.strip() if value is not None else None
+        return normalized or None
+
+
 class SSHConnectionCreateRequest(SSHHostKeyRequest):
     name: NonEmpty
     username: NonEmpty

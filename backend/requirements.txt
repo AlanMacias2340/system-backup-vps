@@ -7,3 +7,4 @@ pymysql>=1.1,<2.0
 pyodbc>=5.2,<6.0
 paramiko>=3.4,<5.0
 cryptography>=42,<48
+google-auth-oauthlib>=1.2,<2.0

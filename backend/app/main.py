@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hmac
 import ipaddress
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from . import config
 from .audit import audit
@@ -21,6 +22,7 @@ from .models import (
     BackupScheduleUpdateRequest,
     BackupRequest,
     DatabaseConnection,
+    GoogleDriveOAuthConfigRequest,
     LoginRequest,
     SSHConnectionCreateRequest,
     SSHHostKeyRequest,
@@ -34,6 +36,14 @@ from .schedule_store import (
     set_schedule_enabled,
 )
 from .scheduler import start_scheduler, stop_scheduler
+from .storage_service import (
+    GoogleDriveServiceError,
+    begin_google_drive_connection,
+    disconnect_google_drive,
+    finish_google_drive_connection,
+    get_google_drive_status,
+    save_google_drive_oauth_config,
+)
 from .ssh_service import (
     SSHHostKeyMismatch,
     SSHProfileNotFound,
@@ -44,6 +54,23 @@ from .ssh_service import (
     get_remote_fingerprint,
     list_profiles,
 )
+
+
+class _OAuthCallbackAccessLogFilter(logging.Filter):
+    """Keep authorization codes and OAuth state out of Uvicorn access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            sanitized_args = []
+            for value in record.args:
+                if isinstance(value, str) and "/api/storage/google-drive/callback" in value:
+                    value = value.split("?", 1)[0]
+                sanitized_args.append(value)
+            record.args = tuple(sanitized_args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_OAuthCallbackAccessLogFilter())
 
 
 @asynccontextmanager
@@ -57,7 +84,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Backup Manager API",
-    description="Authenticated API for browsing SSH server paths and creating database or file backups.",
+    description="Authenticated API for creating backups and configuring storage connections.",
     version="0.1.0",
     lifespan=lifespan,
 )
@@ -80,6 +107,7 @@ async def sanitize_ssh_validation_errors(request: Request, exc: RequestValidatio
         "/api/databases/",
         "/api/backups",
         "/api/schedules",
+        "/api/storage/",
     )
     if request.url.path.startswith(sensitive_request_paths):
         return JSONResponse(status_code=422, content={"detail": "Invalid request fields"})
@@ -209,6 +237,67 @@ def ssh_delete_connection(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     audit("ssh_profile_deleted", profile_id=connection_id, schedules_disabled=disabled_schedules)
     return {"deleted": True}
+
+
+@app.get("/api/storage/google-drive")
+def google_drive_status(_: str = Depends(require_user)) -> dict[str, object]:
+    try:
+        return get_google_drive_status()
+    except GoogleDriveServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+
+@app.post("/api/storage/google-drive/configuration")
+def save_google_drive_configuration(
+    body: GoogleDriveOAuthConfigRequest,
+    _: str = Depends(require_user),
+) -> dict[str, object]:
+    try:
+        return save_google_drive_oauth_config(body.client_id, body.client_secret)
+    except GoogleDriveServiceError as exc:
+        code = (
+            status.HTTP_503_SERVICE_UNAVAILABLE
+            if "storage is not available" in str(exc)
+            or "encryption is not configured" in str(exc)
+            or "PUBLIC_APP_URL" in str(exc)
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=code, detail=str(exc))
+
+
+@app.post("/api/storage/google-drive/authorize")
+def google_drive_authorize(_: str = Depends(require_user)) -> dict[str, str]:
+    try:
+        return {"authorization_url": begin_google_drive_connection()}
+    except GoogleDriveServiceError as exc:
+        code = status.HTTP_503_SERVICE_UNAVAILABLE if "not configured" in str(exc) else status.HTTP_502_BAD_GATEWAY
+        raise HTTPException(status_code=code, detail=str(exc))
+
+
+@app.get("/api/storage/google-drive/callback", include_in_schema=False)
+def google_drive_callback(
+    state: str | None = Query(default=None),
+    code: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+) -> RedirectResponse:
+    try:
+        finish_google_drive_connection(state, code, error)
+        result = "connected"
+    except GoogleDriveServiceError:
+        result = "error"
+    return RedirectResponse(
+        f"{config.PUBLIC_APP_URL}/app/storage?google_drive={result}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@app.delete("/api/storage/google-drive")
+def google_drive_disconnect(_: str = Depends(require_user)) -> dict[str, bool]:
+    try:
+        disconnect_google_drive()
+    except GoogleDriveServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    return {"disconnected": True}
 
 
 @app.get("/api/ssh/connections/{connection_id}/files")

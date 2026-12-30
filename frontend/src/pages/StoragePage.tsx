@@ -1,0 +1,111 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, Cloud, ExternalLink, Loader2, Save, ShieldCheck, Unplug } from 'lucide-react'
+import { useAuth } from '../auth/AuthContext'
+import { Notice } from '../components/Notice'
+import { beginGoogleDriveConnection, disconnectGoogleDrive, formatDate, getGoogleDriveStorageStatus, saveGoogleDriveConfiguration } from '../lib/api'
+
+export function StoragePage() {
+  const { token } = useAuth()
+  const queryClient = useQueryClient()
+  const [callbackResult, setCallbackResult] = useState<string | null>(null)
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [isSavingConfig, setIsSavingConfig] = useState(false)
+  const [saveConfigError, setSaveConfigError] = useState('')
+  const statusQuery = useQuery({
+    queryKey: ['google-drive-storage'],
+    queryFn: () => getGoogleDriveStorageStatus(token!),
+    enabled: Boolean(token),
+  })
+  const connectMutation = useMutation({
+    mutationFn: () => beginGoogleDriveConnection(token!),
+    onSuccess: (result) => window.location.assign(result.authorization_url),
+  })
+  const disconnectMutation = useMutation({
+    mutationFn: () => disconnectGoogleDrive(token!),
+    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ['google-drive-storage'] }) },
+  })
+  const status = statusQuery.data
+  const secretRequired = !status?.configured || status.client_id !== clientId.trim()
+
+  useEffect(() => {
+    setClientId(status?.client_id ?? '')
+  }, [status?.client_id])
+
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const result = url.searchParams.get('google_drive')
+    if (!result) return
+    setCallbackResult(result)
+    url.searchParams.delete('google_drive')
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+  }, [])
+
+  function disconnect() {
+    if (window.confirm('Disconnect Google Drive from this backup server?')) disconnectMutation.mutate()
+  }
+
+  async function saveConfiguration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setSaveConfigError('')
+    setIsSavingConfig(true)
+    try {
+      const secret = clientSecret.trim()
+      await saveGoogleDriveConfiguration(token!, {
+        client_id: clientId.trim(),
+        ...(secret ? { client_secret: secret } : {}),
+      })
+      setClientSecret('')
+      await queryClient.invalidateQueries({ queryKey: ['google-drive-storage'] })
+    } catch (error) {
+      setSaveConfigError(error instanceof Error ? error.message : 'Could not save the Google OAuth credentials.')
+    } finally {
+      setIsSavingConfig(false)
+    }
+  }
+
+  return (
+    <div className="page-stack">
+      <section className="welcome-row page-title-row">
+        <div><div className="eyebrow">SYSTEM <span className="eyebrow-divider">/</span> STORAGE</div><h1>Storage connections</h1><p>Connect a cloud account for backup storage.</p></div>
+      </section>
+
+      {callbackResult === 'connected' && <Notice tone="success">Google Drive is connected.</Notice>}
+      {callbackResult === 'error' && <Notice>Google Drive authorization did not finish. Check the OAuth settings and try again.</Notice>}
+      {statusQuery.isError && <Notice>{statusQuery.error.message}</Notice>}
+      {saveConfigError && <Notice>{saveConfigError}</Notice>}
+      {connectMutation.isError && <Notice>{connectMutation.error.message}</Notice>}
+      {disconnectMutation.isError && <Notice>{disconnectMutation.error.message}</Notice>}
+
+      <section className="recent-card storage-card">
+        <div className="section-heading"><div><div className="eyebrow">CLOUD PROVIDER</div><h2>Google Drive</h2></div><span className={`storage-connection-status${status?.connected ? ' storage-connection-connected' : ''}`}>{statusQuery.isLoading ? <Loader2 size={13} className="spin" /> : status?.connected ? <><Check size={13} /> Connected</> : 'Not connected'}</span></div>
+        <div className="storage-intro"><span className="storage-provider-icon"><Cloud size={20} /></span><p>Enter the OAuth app credentials, then connect the Google account that will own files created by this app.</p></div>
+        <form className="storage-config-form" onSubmit={saveConfiguration}>
+          <div className="storage-form-heading"><strong>OAuth app credentials</strong><small>Copy these values from your Google Cloud OAuth client.</small></div>
+          <div className="storage-config-row"><label className="field-label" htmlFor="google-client-id">Client ID</label><input id="google-client-id" type="text" required maxLength={512} autoComplete="off" spellCheck={false} disabled={statusQuery.isLoading || isSavingConfig} value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Google OAuth client ID" /></div>
+          <div className="storage-config-row"><label className="field-label" htmlFor="google-client-secret">Client secret</label><div className="storage-config-control"><input id="google-client-secret" type="password" required={secretRequired} maxLength={4096} autoComplete="new-password" disabled={statusQuery.isLoading || isSavingConfig} value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} placeholder={status?.configured ? 'Saved on server; leave blank to keep it' : 'Google OAuth client secret'} /><small>The backend encrypts this value. It is cleared from the form after saving.</small></div></div>
+          {status?.redirect_uri && <div className="storage-config-row storage-redirect-row"><span className="field-label">Authorized redirect URI</span><code>{status.redirect_uri}</code></div>}
+          {status && !status.configured && <small className="storage-config-help">A valid SSH_CREDENTIALS_KEY and PUBLIC_APP_URL must be set in the backend environment.</small>}
+          <div className="storage-config-actions"><small>The client secret is never returned to the browser.</small><button type="submit" className="button button-secondary" disabled={!clientId.trim() || isSavingConfig || connectMutation.isPending || disconnectMutation.isPending}>
+            {isSavingConfig ? <><Loader2 size={14} className="spin" /> Saving…</> : <><Save size={14} /> Save credentials</>}
+          </button></div>
+        </form>
+        <div className="storage-account-row">
+          <div className="storage-account-copy"><strong>Google account</strong><small>{status?.connected && status.connected_at ? `Connected ${formatDate(status.connected_at)}` : 'Authorize access to this Google Drive account.'}</small></div>
+          <div className="storage-provider-actions">
+            <button type="button" className="button button-primary" onClick={() => connectMutation.mutate()} disabled={!status?.configured || statusQuery.isLoading || connectMutation.isPending || isSavingConfig || disconnectMutation.isPending}>
+              {connectMutation.isPending ? <><Loader2 size={15} className="spin" /> Opening Google…</> : <><ExternalLink size={15} /> {status?.connected ? 'Reconnect' : 'Connect Google Drive'}</>}
+            </button>
+            {status?.connected && <button type="button" className="button button-secondary" onClick={disconnect} disabled={disconnectMutation.isPending || connectMutation.isPending || isSavingConfig}>
+              {disconnectMutation.isPending ? <Loader2 size={14} className="spin" /> : <Unplug size={14} />} Disconnect
+            </button>}
+          </div>
+        </div>
+      </section>
+
+      <div className="footnote-row"><ShieldCheck size={15} /><span>The OAuth client secret and refresh token are encrypted by the backend. The secret is not saved in browser storage.</span></div>
+      <p className="storage-setup-note">This connects the Google account. Backup jobs still use the server backup folder until Drive upload destinations are enabled.</p>
+    </div>
+  )
+}

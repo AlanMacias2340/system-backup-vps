@@ -13,7 +13,7 @@ pip install -r backend/requirements.txt
 uvicorn app.main:app --app-dir backend --reload
 ```
 
-The API is available at `http://localhost:8000`; interactive API documentation is at `/docs`. The `health` endpoint is public. All other API routes require the bearer token returned by `/api/auth/login`.
+The API is available at `http://localhost:8000`; interactive API documentation is at `/docs`. The `health` endpoint is public. Operational API routes require the bearer token returned by `/api/auth/login`. Google's Drive OAuth callback is public and protected by a one-time server-side state value.
 
 The API refuses to enable authentication with an unchanged sample credential: the admin password must be at least 12 characters, the JWT secret at least 32 characters, and both must not start with a recognized placeholder prefix.
 
@@ -25,6 +25,11 @@ The API refuses to enable authentication with an unchanged sample credential: th
 - `POST /api/ssh/connections` — verifies and saves a password- or private-key-based SFTP profile.
 - `GET /api/ssh/connections` and `DELETE /api/ssh/connections/{id}` — list or delete saved profiles.
 - `GET /api/ssh/connections/{id}/files?path=<remote-path>` — lists a remote directory using that profile's SFTP permissions.
+- `GET /api/storage/google-drive` — returns Google Drive OAuth configuration and connection status.
+- `POST /api/storage/google-drive/configuration` — saves the Google OAuth client ID and encrypted client secret.
+- `POST /api/storage/google-drive/authorize` — starts a Google OAuth authorization flow for the authenticated operator.
+- `GET /api/storage/google-drive/callback` — receives Google's OAuth response and stores the encrypted refresh token.
+- `DELETE /api/storage/google-drive` — removes the saved Google Drive authorization.
 - `POST /api/backups` — queues a selected-table database backup or an SSH file backup and returns a job.
 - `GET /api/backups` — lists the most recent in-memory jobs.
 - `GET /api/backups/{id}` — returns the current state and recent progress messages for one job.
