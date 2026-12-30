@@ -39,6 +39,8 @@ export type BackupSchedule = {
   last_job_id?: string | null
   last_status?: string | null
   last_error?: string | null
+  successful_runs: number
+  failed_runs: number
 }
 
 export type BackupScheduleInput = {

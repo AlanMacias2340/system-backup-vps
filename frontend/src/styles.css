@@ -617,6 +617,11 @@ a.nav-link { cursor: pointer; }
 .schedule-title { display: grid; min-width: 0; gap: 4px; }
 .schedule-title strong { overflow: hidden; color: #243b39; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .schedule-title small { color: #879692; font-size: 10px; }
+.schedule-run-counts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.schedule-run-count { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; line-height: 1.2; }
+.schedule-run-count strong { color: inherit; font-size: 9px; }
+.schedule-run-count-success { color: #387759; border-color: #d8eadc; background: #eff8f1; }
+.schedule-run-count-error { color: #9a5a46; border-color: #f0ddd5; background: #fcf3ef; }
 .schedule-facts { display: grid; grid-template-columns: minmax(125px, 1.3fr) minmax(84px, .8fr) minmax(100px, .9fr); gap: 12px; }
 .schedule-facts > span { display: grid; min-width: 0; gap: 5px; }
 .schedule-facts small { color: #9ba8a3; font: 500 8px/1.2 var(--mono); letter-spacing: .07em; }
@@ -698,6 +703,7 @@ html[data-theme="dark"] .connection-note,
 html[data-theme="dark"] .connection-secure,
 html[data-theme="dark"] .optional-label,
 html[data-theme="dark"] .schedule-title small,
+html[data-theme="dark"] .schedule-run-count-success,
 html[data-theme="dark"] .schedule-facts small,
 html[data-theme="dark"] .schedules-empty > small,
 html[data-theme="dark"] .schedules-retention-note,
@@ -845,6 +851,8 @@ html[data-theme="dark"] .schedule-row { border-color: #2b3832; }
 html[data-theme="dark"] .schedule-icon { color: #9cdbb9; border-color: #365442; background: #24382c; }
 html[data-theme="dark"] .schedule-icon-database { color: #a5c7e2; border-color: #354652; background: #263640; }
 html[data-theme="dark"] .schedule-facts strong { color: #c6d3cc; }
+html[data-theme="dark"] .schedule-run-count-success { color: #a8d9b6; border-color: #365442; background: #24382b; }
+html[data-theme="dark"] .schedule-run-count-error { color: #e3a28c; border-color: #593b33; background: #3a2b25; }
 html[data-theme="dark"] .schedule-status { color: #aebdb6; background: #29332e; }
 html[data-theme="dark"] .schedule-status-completed { color: #9bdbb1; background: #24382b; }
 html[data-theme="dark"] .schedule-status-running, html[data-theme="dark"] .schedule-status-queued { color: #a4d0df; background: #253840; }

@@ -44,7 +44,9 @@ def _open_schedule_store() -> sqlite3.Connection:
                 last_run_at TEXT,
                 last_job_id TEXT,
                 last_status TEXT,
-                last_error TEXT
+                last_error TEXT,
+                successful_runs INTEGER NOT NULL DEFAULT 0,
+                failed_runs INTEGER NOT NULL DEFAULT 0
             )"""
         )
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(backup_schedules)")}
@@ -66,6 +68,14 @@ def _open_schedule_store() -> sqlite3.Connection:
                 connection.execute(
                     "UPDATE backup_schedules SET retention_period = retention_count"
                 )
+        if "successful_runs" not in columns:
+            connection.execute(
+                "ALTER TABLE backup_schedules ADD COLUMN successful_runs INTEGER NOT NULL DEFAULT 0"
+            )
+        if "failed_runs" not in columns:
+            connection.execute(
+                "ALTER TABLE backup_schedules ADD COLUMN failed_runs INTEGER NOT NULL DEFAULT 0"
+            )
         connection.execute(
             """UPDATE backup_schedules
                SET retention_period = CASE frequency
@@ -130,6 +140,8 @@ def _public_schedule(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "last_job_id": row["last_job_id"],
         "last_status": row["last_status"],
         "last_error": row["last_error"],
+        "successful_runs": row["successful_runs"],
+        "failed_runs": row["failed_runs"],
     }
 
 
@@ -316,9 +328,29 @@ def decrypt_schedule_backup(ciphertext: bytes) -> DatabaseBackupRequest | SSHBac
 def record_schedule_run(schedule_id: str, job_id: str | None, status: str, error: str | None) -> None:
     connection = _open_schedule_store()
     try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT last_status FROM backup_schedules WHERE id = ?",
+            (schedule_id,),
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return
+        is_new_terminal_result = status in {"completed", "failed"} and row["last_status"] not in {"completed", "failed"}
         connection.execute(
-            "UPDATE backup_schedules SET last_job_id = ?, last_status = ?, last_error = ? WHERE id = ?",
-            (job_id, status, error, schedule_id),
+            """UPDATE backup_schedules
+               SET last_job_id = ?, last_status = ?, last_error = ?,
+                   successful_runs = successful_runs + ?,
+                   failed_runs = failed_runs + ?
+               WHERE id = ?""",
+            (
+                job_id,
+                status,
+                error,
+                int(is_new_terminal_result and status == "completed"),
+                int(is_new_terminal_result and status == "failed"),
+                schedule_id,
+            ),
         )
         connection.commit()
     except sqlite3.Error as exc:
