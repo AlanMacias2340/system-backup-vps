@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import { Activity, CalendarClock, Clock3, DatabaseBackup, Files, LayoutDashboard, LogOut, Plus, ShieldCheck } from 'lucide-react'
+import { Activity, CalendarClock, Clock3, DatabaseBackup, Files, LayoutDashboard, LogOut, Moon, Plus, ShieldCheck, Sun } from 'lucide-react'
+import { useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { Brand } from '../components/Brand'
 
@@ -13,8 +14,20 @@ export function AppLayout() {
   const { username, signOut } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
   const pageTitle = location.pathname.includes('/new') ? 'Create backup' : location.pathname.includes('/jobs') ? 'Backup history' : location.pathname.includes('/schedules') ? 'Backup schedules' : 'Overview'
   const initials = username?.slice(0, 1).toUpperCase() ?? 'A'
+
+  function toggleTheme() {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark'
+    setTheme(nextTheme)
+    document.documentElement.dataset.theme = nextTheme
+    try {
+      window.localStorage.setItem('vaultline-theme', nextTheme)
+    } catch {
+      // Keep the current theme for this session when storage is unavailable.
+    }
+  }
 
   function handleSignOut() {
     signOut()
@@ -64,7 +77,7 @@ export function AppLayout() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb"><span>Vaultline</span><span className="crumb-separator">/</span><strong>{pageTitle}</strong></div>
-          <div className="topbar-right"><span className="api-indicator"><span className="online-dot" />Session active</span><span className="topbar-divider" /><span className="topbar-avatar">{initials}</span></div>
+          <div className="topbar-right"><span className="api-indicator"><span className="online-dot" />Session active</span><span className="topbar-divider" /><button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} aria-pressed={theme === 'dark'} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button><span className="topbar-avatar">{initials}</span></div>
         </header>
         <div className="page-content"><Outlet /></div>
         <footer className="app-footer"><span><ShieldCheck size={13} /> Sign-in required for API access</span><span>Vaultline Backup <span className="footer-version">v0.1</span></span></footer>

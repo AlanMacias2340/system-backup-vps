@@ -16,7 +16,7 @@ export function LoginPage() {
   const mutation = useMutation({
     mutationFn: () => login(username.trim(), password),
     onSuccess: (result) => {
-      signIn(result.access_token, username.trim())
+      signIn(result.access_token, username.trim(), result.expires_at)
       navigate('/app', { replace: true })
     },
   })

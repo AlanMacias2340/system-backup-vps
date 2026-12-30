@@ -112,6 +112,7 @@ class BackupScheduleCreateRequest(BaseModel):
 
     name: NonEmpty
     backup: BackupRequest
+    destination_folder: str = Field(default="scheduled", min_length=1, max_length=500)
     frequency: Literal["hourly", "daily"]
     start_at: datetime
     retention_period: int = Field(ge=1)
@@ -127,6 +128,22 @@ class BackupScheduleCreateRequest(BaseModel):
         if len(normalized) > max_length:
             raise ValueError(f"Schedule name cannot exceed {max_length} characters in this format.")
         return normalized
+
+    @field_validator("destination_folder")
+    @classmethod
+    def destination_folder_must_be_relative(cls, value: str) -> str:
+        normalized = value.strip()
+        parts = normalized.split("/")
+        if (
+            not normalized
+            or normalized.startswith("/")
+            or "\\" in normalized
+            or "\x00" in normalized
+            or any(part in {"", ".", ".."} for part in parts)
+            or any(len(part.encode("utf-8")) > 255 for part in parts)
+        ):
+            raise ValueError("Destination folder must be a relative folder inside the server backup directory.")
+        return "/".join(parts)
 
     @model_validator(mode="before")
     @classmethod

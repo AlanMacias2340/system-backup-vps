@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-import posixpath
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
 
@@ -35,6 +34,7 @@ def _open_schedule_store() -> sqlite3.Connection:
                 kind TEXT NOT NULL,
                 ssh_connection_id TEXT,
                 payload_ciphertext BLOB NOT NULL,
+                destination_folder TEXT NOT NULL DEFAULT 'scheduled',
                 frequency TEXT NOT NULL CHECK (frequency IN ('hourly', 'daily')),
                 start_at TEXT NOT NULL,
                 next_run_at TEXT NOT NULL,
@@ -48,6 +48,12 @@ def _open_schedule_store() -> sqlite3.Connection:
             )"""
         )
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(backup_schedules)")}
+        if "destination_folder" not in columns:
+            connection.execute(
+                """ALTER TABLE backup_schedules
+                   ADD COLUMN destination_folder TEXT NOT NULL DEFAULT 'scheduled'"""
+            )
+            columns.add("destination_folder")
         if "retention_period" not in columns:
             connection.execute(
                 """ALTER TABLE backup_schedules
@@ -113,6 +119,7 @@ def _public_schedule(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "id": row["id"],
         "name": row["name"],
         "kind": row["kind"],
+        "destination_folder": row["destination_folder"],
         "frequency": row["frequency"],
         "start_at": row["start_at"],
         "next_run_at": row["next_run_at"],
@@ -160,24 +167,24 @@ def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
             # its in-place migration added retention_period.
             connection.execute(
                 """INSERT INTO backup_schedules
-                   (id, name, kind, ssh_connection_id, payload_ciphertext, frequency,
+                   (id, name, kind, ssh_connection_id, payload_ciphertext, destination_folder, frequency,
                     start_at, next_run_at, retention_count, retention_period, enabled, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                 (
                     schedule_id, schedule_name, kind, connection_id, ciphertext,
-                    body.frequency, _utc_iso(start_at), _utc_iso(start_at),
+                    body.destination_folder, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
                     min(body.retention_period, 100), body.retention_period, _utc_iso(now),
                 ),
             )
         else:
             connection.execute(
                 """INSERT INTO backup_schedules
-                   (id, name, kind, ssh_connection_id, payload_ciphertext, frequency,
+                   (id, name, kind, ssh_connection_id, payload_ciphertext, destination_folder, frequency,
                     start_at, next_run_at, retention_period, enabled, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                 (
                     schedule_id, schedule_name, kind, connection_id, ciphertext,
-                    body.frequency, _utc_iso(start_at), _utc_iso(start_at),
+                    body.destination_folder, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
                     body.retention_period, _utc_iso(now),
                 ),
             )
@@ -321,11 +328,18 @@ def record_schedule_run(schedule_id: str, job_id: str | None, status: str, error
 
 
 def _safe_output_file(filename: str) -> Path | None:
-    if not filename or posixpath.basename(filename) != filename or filename in {".", ".."}:
+    if not filename or "\\" in filename or "\x00" in filename:
+        return None
+    relative = PurePosixPath(filename)
+    if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
         return None
     output_dir = config.BACKUP_OUTPUT_DIR.resolve()
-    candidate = (output_dir / filename).resolve()
-    return candidate if candidate.parent == output_dir else None
+    candidate = output_dir.joinpath(*relative.parts).resolve()
+    try:
+        candidate.relative_to(output_dir)
+    except ValueError:
+        return None
+    return candidate if candidate != output_dir else None
 
 
 def record_scheduled_artifact(

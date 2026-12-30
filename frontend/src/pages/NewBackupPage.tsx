@@ -1,11 +1,11 @@
 import { useCallback, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams, useNavigate } from 'react-router'
-import { ArrowLeft, ArrowRight, CalendarClock, Check, Database, DatabaseBackup, Info, Loader2, LockKeyhole, RefreshCw, Server, ShieldCheck, Table2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarClock, Check, Database, DatabaseBackup, Folder, Info, Loader2, LockKeyhole, RefreshCw, Server, ShieldCheck, Table2 } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { Notice } from '../components/Notice'
 import { SSHSourcePanel, type SshBackupSelection } from '../components/SSHSourcePanel'
-import { createBackup, createBackupSchedule, getTables, type BackupPayload, type DatabaseConnection, type Engine, type ScheduleFrequency, type SelectedTable } from '../lib/api'
+import { createBackup, createBackupSchedule, downloadBackup, getBackup, getTables, type BackupPayload, type BackupProgressEntry, type DatabaseConnection, type Engine, type ScheduleFrequency, type SelectedTable } from '../lib/api'
 
 type SourceMode = 'database' | 'ssh'
 
@@ -41,6 +41,21 @@ function buildScheduleNameResult(name: string, createdAt = new Date()) {
   return `${normalizedName}-${timestamp}`
 }
 
+function pause(milliseconds: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, milliseconds))
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
 export function NewBackupPage() {
   const { token } = useAuth()
   const queryClient = useQueryClient()
@@ -55,6 +70,9 @@ export function NewBackupPage() {
   const [scheduleFrequency, setScheduleFrequency] = useState<ScheduleFrequency>('daily')
   const [scheduleStartAt, setScheduleStartAt] = useState(defaultScheduleStart)
   const [retentionPeriod, setRetentionPeriod] = useState('1')
+  const [destinationFolder, setDestinationFolder] = useState('scheduled')
+  const [backupProgress, setBackupProgress] = useState('')
+  const [backupProgressLog, setBackupProgressLog] = useState<BackupProgressEntry[]>([])
   const updateSshSelection = useCallback((selection: SshBackupSelection | null) => setSshSelection(selection), [])
 
   function selectedBackup(): BackupPayload {
@@ -70,16 +88,43 @@ export function NewBackupPage() {
     onSuccess: () => setSelectedTables([]),
   })
   const backupMutation = useMutation({
-    mutationFn: () => createBackup(token!, selectedBackup()),
-    onSuccess: async () => {
+    mutationFn: async () => {
+      setBackupProgress('Starting backup on the server…')
+      setBackupProgressLog([])
+      const queued = await createBackup(token!, selectedBackup())
+      let job = queued
+      setBackupProgress(queued.progress || 'Backup queued')
+      setBackupProgressLog(queued.progress_log ?? [])
+      const deadline = Date.now() + 65 * 60_000
+      while (job.status === 'queued' || job.status === 'running') {
+        setBackupProgress(job.progress || (job.status === 'running' ? 'Backup is running…' : 'Waiting for the backup worker…'))
+        if (Date.now() > deadline) {
+          throw new Error('This backup is taking longer than expected. Check Backup history for its current status.')
+        }
+        await pause(1500)
+        job = await getBackup(token!, queued.id)
+        setBackupProgress(job.progress || (job.status === 'running' ? 'Backup is running…' : 'Waiting for the backup worker…'))
+        setBackupProgressLog(job.progress_log ?? [])
+      }
+      if (job.status !== 'completed') {
+        throw new Error(job.error || 'The backup failed. Check the server settings and connection.')
+      }
+      setBackupProgress('Preparing the compressed download…')
+      const archive = await downloadBackup(token!, job.id)
+      return { job, archive }
+    },
+    onSuccess: async ({ job, archive }) => {
+      downloadBlob(archive, job.filename || `backup-${job.id}.zip`)
       await queryClient.invalidateQueries({ queryKey: ['backups'] })
       navigate('/app/jobs')
     },
+    onError: () => setBackupProgress('Backup failed.'),
   })
   const scheduleMutation = useMutation({
     mutationFn: (name: string) => createBackupSchedule(token!, {
       name,
       backup: selectedBackup(),
+      destination_folder: destinationFolder.trim(),
       frequency: scheduleFrequency,
       start_at: new Date(scheduleStartAt).toISOString(),
       retention_period: Number(retentionPeriod),
@@ -119,6 +164,7 @@ export function NewBackupPage() {
     && retentionValue >= 1
     && retentionValue <= retentionMax
     && Number.isFinite(new Date(scheduleStartAt).getTime())
+    && Boolean(destinationFolder.trim())
     && new Date(scheduleStartAt).getTime() > Date.now()
   const portPlaceholder = defaultPorts[connection.engine]
 
@@ -134,10 +180,10 @@ export function NewBackupPage() {
           <section className="setup-card source-card">
             <div className="setup-step-row"><span className="step-number">01</span><div><h2>Choose a source</h2><p>Select a remote server or a database.</p></div></div>
             <div className="source-choice-grid">
-              <button className={`source-choice${mode === 'ssh' ? ' source-choice-selected' : ''}`} onClick={() => { setMode('ssh'); backupMutation.reset() }}>
+              <button className={`source-choice${mode === 'ssh' ? ' source-choice-selected' : ''}`} onClick={() => { setMode('ssh'); backupMutation.reset() }} disabled={backupMutation.isPending}>
                 <span className="choice-icon choice-icon-ssh"><Server size={20} /></span><span className="choice-copy"><strong>Remote server</strong><small>Browse with SSH</small></span><span className={`choice-radio${mode === 'ssh' ? ' checked' : ''}`}>{mode === 'ssh' && <i />}</span>
               </button>
-              <button className={`source-choice${mode === 'database' ? ' source-choice-selected' : ''}`} onClick={() => { setMode('database'); backupMutation.reset() }}>
+              <button className={`source-choice${mode === 'database' ? ' source-choice-selected' : ''}`} onClick={() => { setMode('database'); backupMutation.reset() }} disabled={backupMutation.isPending}>
                 <span className="choice-icon choice-icon-database"><Database size={20} /></span><span className="choice-copy"><strong>Database</strong><small>PostgreSQL, MySQL, SQL Server</small></span><span className={`choice-radio${mode === 'database' ? ' checked' : ''}`}>{mode === 'database' && <i />}</span>
               </button>
             </div>
@@ -178,7 +224,8 @@ export function NewBackupPage() {
             <div className="setup-step-row"><span className="step-number">03</span><div><h2>Review and start</h2><p>Review your selection before creating this backup job.</p></div></div>
             <div className="review-summary"><span className={`review-icon${mode === 'database' ? ' review-icon-db' : ' review-icon-ssh'}`}>{mode === 'database' ? <Database size={18} /> : <Server size={18} />}</span><div className="review-copy"><strong>{mode === 'database' ? (connection.database || 'Database backup') : (sshSelection?.connectionName || 'SSH backup')}</strong><small>{mode === 'database' ? `${engineLabel(connection.engine)}${connection.host ? ` · ${connection.host}` : ''}` : (sshSelection?.paths.slice(0, 2).join(', ') || 'Choose a saved connection and select remote paths')}</small></div><span className="review-count">{mode === 'database' ? `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}` : `${sshSelection?.paths.length ?? 0} ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`}</span></div>
             {backupMutation.isError && <Notice>{backupMutation.error.message}</Notice>}
-            <div className="create-row"><div className="create-assurance"><ShieldCheck size={15} /><span>Your selection will be processed by the backup server.</span></div><button className="button button-primary" onClick={() => backupMutation.mutate()} disabled={!canCreate || backupMutation.isPending}>{backupMutation.isPending ? <><Loader2 size={16} className="spin" /> Starting…</> : <>Start backup <ArrowRight size={16} /></>}</button></div>
+            {backupMutation.isPending && <div className="backup-progress" aria-live="polite"><div className="backup-progress-current" role="status"><Loader2 size={15} className="spin" /><span>{backupProgress || 'Processing backup…'}</span></div>{backupProgressLog.length > 0 && <ol className="backup-progress-log" aria-label="Recent backup activity">{backupProgressLog.slice(-5).map((entry, index) => <li key={`${entry.at}-${index}`}><time>{new Date(entry.at).toLocaleTimeString()}</time><span>{entry.message}</span></li>)}</ol>}</div>}
+            <div className="create-row"><div className="create-assurance"><ShieldCheck size={15} /><span>Backups are compressed on the server and downloaded when ready.</span></div><button className="button button-primary backup-action-button" onClick={() => backupMutation.mutate()} disabled={!canCreate || backupMutation.isPending}>{backupMutation.isPending ? <><Loader2 size={16} className="spin" /><span className="backup-button-label">{backupProgress || 'Processing…'}</span></> : <>Start backup <ArrowRight size={16} /></>}</button></div>
           </section>
 
           <section className="setup-card schedule-config-card">
@@ -190,6 +237,7 @@ export function NewBackupPage() {
                 <div className="form-field"><label className="field-label" htmlFor="schedule-start">First run</label><input id="schedule-start" type="datetime-local" required min={toLocalDateTimeInput(new Date(Date.now() + 60_000))} value={scheduleStartAt} onChange={(event) => setScheduleStartAt(event.target.value)} /></div>
                 <div className="form-field"><label className="field-label" htmlFor="schedule-retention">Keep backups for ({retentionUnit})</label><input id="schedule-retention" type="number" required min="1" max={retentionMax} value={retentionPeriod} onChange={(event) => setRetentionPeriod(event.target.value)} /></div>
               </div>
+              <div className="form-field schedule-folder-field"><label className="field-label" htmlFor="schedule-folder">Save backups to folder</label><div className="input-with-icon"><Folder size={15} /><input id="schedule-folder" required maxLength={500} value={destinationFolder} onChange={(event) => setDestinationFolder(event.target.value)} placeholder="scheduled/production" autoComplete="off" /></div><small className="field-help">Relative to the server’s BACKUP_OUTPUT_DIR. Use a folder such as scheduled/production.</small></div>
               <div className="schedule-name-result-row"><span className="schedule-name-result-label">NAME RESULT</span><code className="schedule-name-result-value">{scheduleNameResult || '—'}</code></div>
               <p className="schedule-config-note"><LockKeyhole size={14} /> Database credentials are encrypted for scheduled runs. Older backups are removed only after a new scheduled backup succeeds.</p>
               {scheduleMutation.isError && <Notice>{scheduleMutation.error.message}</Notice>}

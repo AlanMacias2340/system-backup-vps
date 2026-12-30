@@ -10,10 +10,11 @@ import posixpath
 import socket
 import sqlite3
 import stat
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -429,14 +430,25 @@ def browse_remote(profile_id: str, requested_path: str | None) -> dict[str, Any]
         client.close()
 
 
-def _zip_member_name(remote_path: str) -> str:
-    if remote_path == "/":
-        return "ssh-root/"
-    parts = remote_path.lstrip("/").split("/")
+def _zip_member_name(root_path: str, remote_path: str, archive_root: str) -> str:
+    relative_path = posixpath.relpath(remote_path, root_path)
+    parts = [archive_root] if relative_path == "." else [archive_root, *relative_path.split("/")]
     if any(part in {"", ".", ".."} for part in parts):
         raise SSHServiceError("Remote path could not be represented safely in the archive.")
     safe_parts = [quote(part, safe="-_.") for part in parts]
-    return "ssh-root/" + "/".join(safe_parts)
+    return "/".join(safe_parts)
+
+
+def _unique_archive_root(remote_path: str, used: set[str]) -> str:
+    base_name = posixpath.basename(remote_path.rstrip("/")) or "selected-root"
+    candidate = base_name
+    suffix = 2
+    while quote(candidate, safe="-_.") in used:
+        stem, extension = posixpath.splitext(base_name)
+        candidate = f"{stem or base_name}-{suffix}{extension}"
+        suffix += 1
+    used.add(quote(candidate, safe="-_."))
+    return candidate
 
 
 def _archive_remote_path(
@@ -444,6 +456,8 @@ def _archive_remote_path(
     start_path: str,
     archive: zipfile.ZipFile,
     seen: set[str],
+    archive_root: str,
+    on_bytes_copied: Callable[[int], None] | None = None,
 ) -> None:
     stack = [start_path]
     while stack:
@@ -454,7 +468,7 @@ def _archive_remote_path(
         if stat.S_ISLNK(mode):
             continue
         if stat.S_ISDIR(mode):
-            member = _zip_member_name(current).rstrip("/") + "/"
+            member = _zip_member_name(start_path, current, archive_root).rstrip("/") + "/"
             if member not in seen:
                 archive.writestr(member, "")
                 seen.add(member)
@@ -469,7 +483,7 @@ def _archive_remote_path(
                 child_path = _canonical_remote_path(sftp, posixpath.join(current, name))
                 stack.append(child_path)
         elif stat.S_ISREG(mode):
-            member = _zip_member_name(current)
+            member = _zip_member_name(start_path, current, archive_root)
             if member in seen:
                 continue
             with sftp.open(current, "rb") as remote_file, archive.open(member, "w") as archive_file:
@@ -478,27 +492,57 @@ def _archive_remote_path(
                     if not chunk:
                         break
                     archive_file.write(chunk)
+                    if on_bytes_copied is not None:
+                        on_bytes_copied(len(chunk))
             seen.add(member)
         else:
             raise SSHServiceError("Only regular files and directories can be backed up over SFTP.")
 
 
-def backup_remote_files(profile_id: str, paths: list[str], output_file: Path) -> None:
+def backup_remote_files(
+    profile_id: str,
+    paths: list[str],
+    output_file: Path,
+    progress: Callable[[str], None] | None = None,
+) -> None:
+    if progress is not None:
+        progress("Connecting to saved SSH server")
     _, client, sftp = _connect_saved_profile(profile_id)
     unique_paths: list[str] = []
     seen_paths: set[str] = set()
     try:
+        if progress is not None:
+            progress("Resolving selected remote paths")
         for path in paths:
             canonical = _canonical_remote_path(sftp, path)
             if canonical not in seen_paths:
                 unique_paths.append(canonical)
                 seen_paths.add(canonical)
+        used_roots: set[str] = set()
+        archive_roots = {path: _unique_archive_root(path, used_roots) for path in unique_paths}
         seen_members: set[str] = set()
+        copied_bytes = 0
+        last_progress_at = time.monotonic()
+
+        def report_bytes_copied(size: int) -> None:
+            nonlocal copied_bytes, last_progress_at
+            copied_bytes += size
+            now = time.monotonic()
+            if progress is not None and now - last_progress_at >= 3:
+                progress(f"Transferring remote data ({copied_bytes / (1024 * 1024):.1f} MB copied)")
+                last_progress_at = now
+
+        if progress is not None:
+            progress("Building compressed ZIP archive")
         with zipfile.ZipFile(output_file, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
-            for path in unique_paths:
-                _archive_remote_path(sftp, path, archive, seen_members)
+            for index, path in enumerate(unique_paths, start=1):
+                if progress is not None:
+                    progress(f"Packing selected source {index} of {len(unique_paths)}")
+                _archive_remote_path(sftp, path, archive, seen_members, archive_roots[path], report_bytes_copied)
             if not seen_members:
                 raise SSHServiceError("The selected remote paths contain no readable files.")
+        if progress is not None:
+            progress(f"ZIP archive ready ({len(seen_members)} entries)")
     except SSHServiceError:
         output_file.unlink(missing_ok=True)
         raise

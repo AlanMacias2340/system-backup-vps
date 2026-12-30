@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import config
 from .audit import audit
-from .auth import issue_token, require_user
+from .auth import decode_token, issue_token, require_user
 from .database import list_tables
 from .jobs import create_job, get_job, list_jobs, run_backup
 from .login_throttle import login_throttle
@@ -102,7 +102,7 @@ def _login_client_key(request: Request) -> str:
 
 
 @app.post("/api/auth/login")
-def login(body: LoginRequest, request: Request) -> dict[str, str]:
+def login(body: LoginRequest, request: Request) -> dict[str, str | int]:
     source_ip = _login_client_key(request)
     retry_after = login_throttle.retry_after(source_ip)
     if retry_after:
@@ -131,7 +131,9 @@ def login(body: LoginRequest, request: Request) -> dict[str, str]:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
     login_throttle.record_success(source_ip)
     audit("login_succeeded")
-    return {"access_token": issue_token(body.username), "token_type": "bearer"}
+    access_token = issue_token(body.username)
+    expires_at = int(decode_token(access_token)["exp"])
+    return {"access_token": access_token, "token_type": "bearer", "expires_at": expires_at}
 
 
 @app.post("/api/databases/tables")
@@ -300,6 +302,14 @@ def remove_schedule(schedule_id: str, _: str = Depends(require_user)) -> dict[st
 @app.get("/api/backups")
 def backups(_: str = Depends(require_user)) -> list[dict[str, object]]:
     return list_jobs()
+
+
+@app.get("/api/backups/{job_id}")
+def backup_status(job_id: str, _: str = Depends(require_user)) -> dict[str, object]:
+    job = get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Backup job not found")
+    return job.public()
 
 
 @app.get("/api/backups/{job_id}/download")

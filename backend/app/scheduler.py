@@ -42,6 +42,7 @@ def _execute_schedule(schedule: dict[str, Any]) -> None:
             schedule_id=schedule_id,
             schedule_frequency=str(schedule["frequency"]),
             retention_period=int(schedule["retention_period"]),
+            destination_folder=str(schedule["destination_folder"]),
         )
         completed = get_job(job.id)
         if completed is None:

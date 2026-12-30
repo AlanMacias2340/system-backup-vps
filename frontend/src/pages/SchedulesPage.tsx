@@ -54,7 +54,7 @@ export function SchedulesPage() {
               return <article className={`schedule-row${schedule.enabled ? '' : ' schedule-row-disabled'}`} key={schedule.id}>
                 <div className="schedule-row-main">
                   <span className={`schedule-icon${schedule.kind === 'database' ? ' schedule-icon-database' : ''}`}>{schedule.kind === 'database' ? <Database size={17} /> : <Server size={17} />}</span>
-                  <div className="schedule-title"><strong>{schedule.name}</strong><small>{schedule.kind === 'database' ? 'Database backup' : 'SSH remote files'} · {frequencyLabel(schedule)}</small></div>
+                  <div className="schedule-title"><strong>{schedule.name}</strong><small>{schedule.kind === 'database' ? 'Database backup' : 'SSH remote files'} · {frequencyLabel(schedule)}</small><small className="schedule-folder">Folder: {schedule.destination_folder}</small></div>
                 </div>
                 <div className="schedule-facts"><span><small>NEXT RUN</small><strong>{schedule.enabled ? formatDate(schedule.next_run_at) : 'Paused'}</strong></span><span><small>RETAIN</small><strong>{schedule.retention_period} {schedule.frequency === 'hourly' ? 'hours' : 'days'}</strong></span><span><small>LAST RESULT</small><strong><Status value={schedule.last_status} /></strong></span></div>
                 <div className="schedule-row-actions">

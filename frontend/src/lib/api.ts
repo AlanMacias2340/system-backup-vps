@@ -28,6 +28,7 @@ export type BackupSchedule = {
   id: string
   name: string
   kind: 'database' | 'ssh'
+  destination_folder: string
   frequency: ScheduleFrequency
   start_at: string
   next_run_at: string
@@ -43,6 +44,7 @@ export type BackupSchedule = {
 export type BackupScheduleInput = {
   name: string
   backup: BackupPayload
+  destination_folder: string
   frequency: ScheduleFrequency
   start_at: string
   retention_period: number
@@ -57,7 +59,11 @@ export type BackupJob = {
   size?: number | string | null
   filename?: string | null
   error?: string | null
+  progress?: string
+  progress_log?: BackupProgressEntry[]
 }
+
+export type BackupProgressEntry = { at: string; message: string }
 
 export type DatabaseConnection = {
   engine: Engine
@@ -134,7 +140,7 @@ async function request<T>(path: string, token?: string, init?: RequestInit): Pro
 }
 
 export async function login(username: string, password: string) {
-  return request<{ access_token: string; token_type: string }>('/api/auth/login', undefined, {
+  return request<{ access_token: string; token_type: string; expires_at: number }>('/api/auth/login', undefined, {
     method: 'POST',
     body: JSON.stringify({ username, password }),
   })
@@ -180,6 +186,10 @@ export async function getSshFiles(token: string, id: string | number, path?: str
 export async function getBackups(token: string) {
   const result = await request<BackupJob[] | { jobs: BackupJob[] }>('/api/backups', token)
   return Array.isArray(result) ? result : result.jobs
+}
+
+export async function getBackup(token: string, jobId: string | number) {
+  return request<BackupJob>(`/api/backups/${encodeURIComponent(jobId)}`, token)
 }
 
 export async function getBackupSchedules(token: string) {

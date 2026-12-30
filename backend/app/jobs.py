@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import threading
+import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
 
@@ -27,6 +28,35 @@ def _remove_partial(path: Path | None) -> None:
             pass
 
 
+def _resolve_output_directory(destination_folder: str | None) -> Path:
+    root = config.BACKUP_OUTPUT_DIR.resolve()
+    folder = (destination_folder or "").strip()
+    if folder:
+        relative = PurePosixPath(folder)
+        if (
+            relative.is_absolute()
+            or "\\" in folder
+            or "\x00" in folder
+            or any(part in {"", ".", ".."} for part in relative.parts)
+        ):
+            raise ValueError("Backup destination must stay inside the server backup directory.")
+        destination = root.joinpath(*relative.parts).resolve()
+        try:
+            destination.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("Backup destination must stay inside the server backup directory.") from exc
+    else:
+        destination = root
+
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    root.chmod(0o700)
+    destination.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not destination.is_dir():
+        raise ValueError("Backup destination is not a directory.")
+    destination.chmod(0o700)
+    return destination
+
+
 @dataclass
 class BackupJob:
     id: str
@@ -39,6 +69,8 @@ class BackupJob:
     size: int | None = None
     filename: str | None = None
     error: str | None = None
+    progress: str = "Queued for processing"
+    progress_log: list[dict[str, str]] = field(default_factory=list)
     output_file: Path | None = field(default=None, repr=False)
 
     def public(self) -> dict[str, Any]:
@@ -53,6 +85,8 @@ class BackupJob:
             "size": self.size,
             "filename": self.filename,
             "error": self.error,
+            "progress": self.progress,
+            "progress_log": self.progress_log,
         }
 
 
@@ -90,6 +124,14 @@ def list_jobs() -> list[dict[str, Any]]:
         return [job.public() for job in recent[:100]]
 
 
+def _update_progress(job: BackupJob, message: str) -> None:
+    entry = {"at": _now(), "message": message}
+    with _lock:
+        job.progress = message
+        job.progress_log = [*job.progress_log[-7:], entry]
+    audit("backup_progress", job_id=job.id, stage=message)
+
+
 def run_backup(
     job_id: str,
     request: DatabaseBackupRequest | SSHBackupRequest,
@@ -97,6 +139,7 @@ def run_backup(
     schedule_id: str | None = None,
     schedule_frequency: str = "daily",
     retention_period: int = 7,
+    destination_folder: str | None = None,
 ) -> None:
     job = get_job(job_id)
     if job is None:
@@ -104,28 +147,48 @@ def run_backup(
     with _lock:
         job.status = "running"
     audit("backup_started", job_id=job.id, backup_type=job.type, schedule_id=schedule_id or "manual")
+    _update_progress(job, "Preparing backup")
 
     output_file: Path | None = None
+    partial_file: Path | None = None
     try:
-        config.BACKUP_OUTPUT_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-        config.BACKUP_OUTPUT_DIR.chmod(0o700)
+        _update_progress(job, "Preparing destination folder")
+        output_directory = _resolve_output_directory(destination_folder)
         if isinstance(request, DatabaseBackupRequest):
-            extension = {"postgres": ".dump", "mysql": ".sql", "sqlserver": ".zip"}[request.engine]
-            output_file = config.BACKUP_OUTPUT_DIR / f"{job.id}{extension}"
+            output_file = output_directory / f"{job.id}.zip"
             job.filename = output_file.name
             job.output_file = output_file
-            backup_database(request, output_file)
+            _update_progress(job, "Exporting selected database data")
+            if request.engine == "sqlserver":
+                backup_database(request, output_file)
+            else:
+                extension = ".dump" if request.engine == "postgres" else ".sql"
+                partial_file = output_directory / f"{job.id}{extension}"
+                backup_database(request, partial_file)
+                _update_progress(job, "Compressing database export into ZIP")
+                with zipfile.ZipFile(output_file, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+                    archive.write(partial_file, arcname=f"database-backup{extension}")
+                partial_file.unlink(missing_ok=True)
+                partial_file = None
+            _update_progress(job, "Verifying database ZIP archive")
         else:
-            output_file = config.BACKUP_OUTPUT_DIR / f"{job.id}.zip"
+            output_file = output_directory / f"{job.id}.zip"
             job.filename = output_file.name
             job.output_file = output_file
-            backup_remote_files(request.connection_id, request.paths, output_file)
+            backup_remote_files(
+                request.connection_id,
+                request.paths,
+                output_file,
+                progress=lambda message: _update_progress(job, message),
+            )
         if schedule_id is not None:
+            _update_progress(job, "Applying scheduled retention")
             try:
+                artifact_path = output_file.relative_to(config.BACKUP_OUTPUT_DIR.resolve()).as_posix()
                 pruned_job_ids = record_scheduled_artifact(
                     schedule_id,
                     job.id,
-                    output_file.name,
+                    artifact_path,
                     _now(),
                     output_file.stat().st_size,
                     schedule_frequency,
@@ -142,30 +205,34 @@ def run_backup(
                         if old_job is not None:
                             old_job.status = "expired"
                             old_job.error = "Removed by the scheduled backup retention policy."
+        _update_progress(job, "Backup complete")
         with _lock:
             job.status = "completed"
             job.size = output_file.stat().st_size
             job.finished_at = _now()
         audit("backup_completed", job_id=job.id, backup_type=job.type, size=job.size or 0)
     except BackupOperationError as exc:
-        partial_file = output_file or job.output_file
+        _remove_partial(output_file or job.output_file)
         _remove_partial(partial_file)
+        _update_progress(job, "Backup failed")
         with _lock:
             job.status = "failed"
             job.error = str(exc)
             job.finished_at = _now()
         audit("backup_failed", job_id=job.id, backup_type=job.type)
     except SSHServiceError as exc:
-        partial_file = output_file or job.output_file
+        _remove_partial(output_file or job.output_file)
         _remove_partial(partial_file)
+        _update_progress(job, "Backup failed")
         with _lock:
             job.status = "failed"
             job.error = str(exc)
             job.finished_at = _now()
         audit("backup_failed", job_id=job.id, backup_type=job.type)
     except Exception:
-        partial_file = output_file or job.output_file
+        _remove_partial(output_file or job.output_file)
         _remove_partial(partial_file)
+        _update_progress(job, "Backup failed")
         with _lock:
             job.status = "failed"
             job.error = "Backup failed. Check server configuration, file permissions, or database connectivity."

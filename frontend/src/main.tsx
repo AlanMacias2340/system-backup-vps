@@ -6,6 +6,14 @@ import { AuthProvider } from './auth/AuthContext'
 import App from './App'
 import './styles.css'
 
+try {
+  if (window.localStorage.getItem('vaultline-theme') === 'dark') {
+    document.documentElement.dataset.theme = 'dark'
+  }
+} catch {
+  // The app still works with the default light theme when storage is unavailable.
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
