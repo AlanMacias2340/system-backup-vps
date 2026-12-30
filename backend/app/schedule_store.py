@@ -13,6 +13,7 @@ from cryptography.fernet import InvalidToken
 from . import config
 from .audit import audit
 from .models import BackupScheduleCreateRequest, DatabaseBackupRequest, SSHBackupRequest
+from .storage_service import GoogleDriveServiceError, delete_google_drive_file, ensure_google_drive_access
 from .ssh_service import SSHProfileNotFound, SSHServiceError, _fernet, _open_store, get_profile_public
 
 
@@ -34,6 +35,7 @@ def _open_schedule_store() -> sqlite3.Connection:
                 kind TEXT NOT NULL,
                 ssh_connection_id TEXT,
                 payload_ciphertext BLOB NOT NULL,
+                storage_type TEXT NOT NULL DEFAULT 'local',
                 destination_folder TEXT NOT NULL DEFAULT 'scheduled',
                 frequency TEXT NOT NULL CHECK (frequency IN ('hourly', 'daily')),
                 start_at TEXT NOT NULL,
@@ -56,6 +58,10 @@ def _open_schedule_store() -> sqlite3.Connection:
                    ADD COLUMN destination_folder TEXT NOT NULL DEFAULT 'scheduled'"""
             )
             columns.add("destination_folder")
+        if "storage_type" not in columns:
+            connection.execute(
+                "ALTER TABLE backup_schedules ADD COLUMN storage_type TEXT NOT NULL DEFAULT 'local'"
+            )
         if "retention_period" not in columns:
             connection.execute(
                 """ALTER TABLE backup_schedules
@@ -91,10 +97,16 @@ def _open_schedule_store() -> sqlite3.Connection:
                 schedule_id TEXT NOT NULL,
                 job_id TEXT NOT NULL UNIQUE,
                 filename TEXT NOT NULL,
+                storage_type TEXT NOT NULL DEFAULT 'local',
                 created_at TEXT NOT NULL,
                 size INTEGER NOT NULL
             )"""
         )
+        artifact_columns = {row["name"] for row in connection.execute("PRAGMA table_info(scheduled_backup_artifacts)")}
+        if "storage_type" not in artifact_columns:
+            connection.execute(
+                "ALTER TABLE scheduled_backup_artifacts ADD COLUMN storage_type TEXT NOT NULL DEFAULT 'local'"
+            )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS ix_backup_schedules_due ON backup_schedules(enabled, next_run_at)"
         )
@@ -129,6 +141,7 @@ def _public_schedule(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "id": row["id"],
         "name": row["name"],
         "kind": row["kind"],
+        "storage_type": row["storage_type"],
         "destination_folder": row["destination_folder"],
         "frequency": row["frequency"],
         "start_at": row["start_at"],
@@ -146,6 +159,12 @@ def _public_schedule(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
 
 
 def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
+    if body.storage_type == "google_drive":
+        try:
+            ensure_google_drive_access()
+        except GoogleDriveServiceError as exc:
+            raise ScheduleServiceError(str(exc)) from exc
+
     if isinstance(body.backup, SSHBackupRequest):
         profile = get_profile_public(body.backup.connection_id)
         if profile is None:
@@ -179,24 +198,24 @@ def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
             # its in-place migration added retention_period.
             connection.execute(
                 """INSERT INTO backup_schedules
-                   (id, name, kind, ssh_connection_id, payload_ciphertext, destination_folder, frequency,
+                   (id, name, kind, ssh_connection_id, payload_ciphertext, storage_type, destination_folder, frequency,
                     start_at, next_run_at, retention_count, retention_period, enabled, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                 (
                     schedule_id, schedule_name, kind, connection_id, ciphertext,
-                    body.destination_folder, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
+                    body.storage_type, body.destination_folder, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
                     min(body.retention_period, 100), body.retention_period, _utc_iso(now),
                 ),
             )
         else:
             connection.execute(
                 """INSERT INTO backup_schedules
-                   (id, name, kind, ssh_connection_id, payload_ciphertext, destination_folder, frequency,
+                   (id, name, kind, ssh_connection_id, payload_ciphertext, storage_type, destination_folder, frequency,
                     start_at, next_run_at, retention_period, enabled, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                 (
                     schedule_id, schedule_name, kind, connection_id, ciphertext,
-                    body.destination_folder, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
+                    body.storage_type, body.destination_folder, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
                     body.retention_period, _utc_iso(now),
                 ),
             )
@@ -382,15 +401,17 @@ def record_scheduled_artifact(
     size: int,
     frequency: str,
     retention_period: int,
+    storage_type: str = "local",
 ) -> list[str]:
     """Persist the new artifact, then remove artifacts outside its time window."""
     connection = _open_schedule_store()
     try:
         connection.execute("BEGIN IMMEDIATE")
         connection.execute(
-            """INSERT INTO scheduled_backup_artifacts (schedule_id, job_id, filename, created_at, size)
-               VALUES (?, ?, ?, ?, ?)""",
-            (schedule_id, job_id, filename, created_at, size),
+            """INSERT INTO scheduled_backup_artifacts
+               (schedule_id, job_id, filename, storage_type, created_at, size)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (schedule_id, job_id, filename, storage_type, created_at, size),
         )
         connection.commit()
     except sqlite3.Error as exc:
@@ -399,24 +420,36 @@ def record_scheduled_artifact(
     finally:
         connection.close()
 
-    pruned_job_ids: list[str] = []
     try:
         connection = _open_schedule_store()
     except SSHServiceError:
         audit("scheduled_retention_incomplete", schedule_id=schedule_id, failed_deletions="storage")
-        return pruned_job_ids
+        return []
     try:
-        connection.execute("BEGIN IMMEDIATE")
         interval = _interval(frequency) * retention_period
         cutoff = _utc_iso(datetime.now(timezone.utc) - interval)
         old_rows = connection.execute(
-            """SELECT id, job_id, filename FROM scheduled_backup_artifacts
+            """SELECT id, job_id, filename, storage_type FROM scheduled_backup_artifacts
                WHERE schedule_id = ? AND created_at <= ?
                ORDER BY created_at, id""",
             (schedule_id, cutoff),
         ).fetchall()
-        retention_failures = 0
-        for row in old_rows:
+    except sqlite3.Error:
+        audit("scheduled_retention_incomplete", schedule_id=schedule_id, failed_deletions="database")
+        return []
+    finally:
+        connection.close()
+
+    pruned_job_ids: list[str] = []
+    retention_failures = 0
+    for row in old_rows:
+        if row["storage_type"] == "google_drive":
+            try:
+                delete_google_drive_file(str(row["filename"]))
+            except GoogleDriveServiceError:
+                retention_failures += 1
+                continue
+        else:
             output_file = _safe_output_file(row["filename"])
             if output_file is None:
                 retention_failures += 1
@@ -426,17 +459,22 @@ def record_scheduled_artifact(
             except OSError:
                 retention_failures += 1
                 continue
-            connection.execute("DELETE FROM scheduled_backup_artifacts WHERE id = ?", (row["id"],))
-            pruned_job_ids.append(str(row["job_id"]))
-        connection.commit()
-        if retention_failures:
-            audit("scheduled_retention_incomplete", schedule_id=schedule_id, failed_deletions=retention_failures)
-        for job_id in pruned_job_ids:
-            audit("scheduled_backup_pruned", schedule_id=schedule_id, job_id=job_id)
-        return pruned_job_ids
-    except sqlite3.Error:
-        connection.rollback()
-        audit("scheduled_retention_incomplete", schedule_id=schedule_id, failed_deletions="database")
-        return pruned_job_ids
-    finally:
-        connection.close()
+
+        retention_connection: sqlite3.Connection | None = None
+        try:
+            retention_connection = _open_schedule_store()
+            retention_connection.execute("DELETE FROM scheduled_backup_artifacts WHERE id = ?", (row["id"],))
+            retention_connection.commit()
+        except (SSHServiceError, sqlite3.Error):
+            retention_failures += 1
+            continue
+        finally:
+            if retention_connection is not None:
+                retention_connection.close()
+        pruned_job_ids.append(str(row["job_id"]))
+
+    if retention_failures:
+        audit("scheduled_retention_incomplete", schedule_id=schedule_id, failed_deletions=retention_failures)
+    for pruned_job_id in pruned_job_ids:
+        audit("scheduled_backup_pruned", schedule_id=schedule_id, job_id=pruned_job_id)
+    return pruned_job_ids

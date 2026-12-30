@@ -23,11 +23,13 @@ type BackupTableRef = { name: string; schema?: string }
 
 export type BackupPayload = ({ kind: 'database'; tables: BackupTableRef[] } & DatabaseConnection) | { kind: 'ssh'; connection_id: string | number; paths: string[] }
 export type ScheduleFrequency = 'hourly' | 'daily'
+export type BackupStorageType = 'local' | 'google_drive'
 
 export type BackupSchedule = {
   id: string
   name: string
   kind: 'database' | 'ssh'
+  storage_type: BackupStorageType
   destination_folder: string
   frequency: ScheduleFrequency
   start_at: string
@@ -55,6 +57,7 @@ export type GoogleDriveStorageStatus = {
 export type BackupScheduleInput = {
   name: string
   backup: BackupPayload
+  storage_type: BackupStorageType
   destination_folder: string
   frequency: ScheduleFrequency
   start_at: string
@@ -65,6 +68,7 @@ export type BackupJob = {
   id: string | number
   source?: string
   type?: string
+  storage_type?: BackupStorageType
   status: string
   created_at?: string
   size?: number | string | null

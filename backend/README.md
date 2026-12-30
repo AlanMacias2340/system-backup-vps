@@ -34,14 +34,14 @@ The API refuses to enable authentication with an unchanged sample credential: th
 - `GET /api/backups` — lists the most recent in-memory jobs.
 - `GET /api/backups/{id}` — returns the current state and recent progress messages for one job.
 - `GET /api/backups/{id}/download` — downloads a completed ZIP archive.
-- `POST /api/schedules` and `GET /api/schedules` — save and list encrypted hourly or daily backup configurations, including a destination folder relative to `BACKUP_OUTPUT_DIR`.
+- `POST /api/schedules` and `GET /api/schedules` — save and list encrypted hourly or daily backup configurations, including local or Google Drive storage and its destination folder.
 - `PATCH /api/schedules/{id}` and `DELETE /api/schedules/{id}` — pause/resume or remove a schedule.
 
 Login tokens are signed JWTs with an expiration set by `ACCESS_TOKEN_MINUTES` (30 minutes in `.env.example`). The frontend clears the session at that time, and the API rejects expired tokens on every authenticated request.
 
 Backup progress is logged as `backup_progress` audit events with a job ID and stage. The authenticated job-status response includes the latest progress message and a short recent progress log for the creation screen.
 
-Jobs and status are held in memory for this starter. Restarting the API clears the job list. Backup artifacts stay in `BACKUP_OUTPUT_DIR` until an operator removes them. Each backup job enforces mode `0700` on that directory so other local users cannot traverse the stored artifacts; deploy it on a filesystem with appropriate owner and access controls.
+Jobs and status are held in memory for this starter. Restarting the API clears the job list. Local backup artifacts stay in `BACKUP_OUTPUT_DIR` until an operator removes them. Each backup job enforces mode `0700` on that directory so other local users cannot traverse the stored artifacts; deploy it on a filesystem with appropriate owner and access controls. Scheduled Google Drive artifacts are stored in the selected Drive folder.
 
 ## Backup formats
 
@@ -50,7 +50,7 @@ Jobs and status are held in memory for this starter. Restarting the API clears t
 - MySQL backups use `mysqldump` (`.sql`) inside the ZIP and require that executable. Set `MYSQLDUMP_BIN` to a custom path if needed.
 - SQL Server backups are selected-table data exports in JSON Lines files inside a ZIP. Each file includes column names and each row as JSON. This is not a full schema, index, constraint, or database backup. `pyodbc` and a compatible Microsoft ODBC driver must be installed on the API host. The export can be large; it streams rows in batches.
 - Scheduled backups retain successful artifacts within the configured time window: 1–12 hours for hourly schedules and 1–7 days for daily schedules. Older artifacts are deleted only after a new scheduled backup completes; manual backups are not subject to schedule retention.
-- A schedule destination is a relative folder inside `BACKUP_OUTPUT_DIR`, such as `scheduled/production`. Absolute paths and parent-directory traversal are rejected.
+- Local schedule destinations are relative folders inside `BACKUP_OUTPUT_DIR`; Google Drive destinations are relative folder paths created in the connected Drive account. Absolute paths and parent-directory traversal are rejected.
 
 SQL Server connections encrypt traffic and validate the server certificate by default. Set `SQLSERVER_TRUST_SERVER_CERTIFICATE=true` only when connecting to a server whose certificate cannot be validated.
 

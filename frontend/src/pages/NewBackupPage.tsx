@@ -1,11 +1,11 @@
 import { useCallback, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams, useNavigate } from 'react-router'
 import { ArrowLeft, ArrowRight, CalendarClock, Check, Database, DatabaseBackup, Folder, Info, Loader2, LockKeyhole, RefreshCw, Server, ShieldCheck, Table2 } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { Notice } from '../components/Notice'
 import { SSHSourcePanel, type SshBackupSelection } from '../components/SSHSourcePanel'
-import { createBackup, createBackupSchedule, downloadBackup, getBackup, getTables, type BackupPayload, type BackupProgressEntry, type DatabaseConnection, type Engine, type ScheduleFrequency, type SelectedTable } from '../lib/api'
+import { createBackup, createBackupSchedule, downloadBackup, getBackup, getGoogleDriveStorageStatus, getTables, type BackupPayload, type BackupProgressEntry, type BackupStorageType, type DatabaseConnection, type Engine, type ScheduleFrequency, type SelectedTable } from '../lib/api'
 
 type SourceMode = 'database' | 'ssh'
 
@@ -71,9 +71,16 @@ export function NewBackupPage() {
   const [scheduleStartAt, setScheduleStartAt] = useState(defaultScheduleStart)
   const [retentionPeriod, setRetentionPeriod] = useState('1')
   const [destinationFolder, setDestinationFolder] = useState('scheduled')
+  const [storageType, setStorageType] = useState<BackupStorageType>('local')
   const [backupProgress, setBackupProgress] = useState('')
   const [backupProgressLog, setBackupProgressLog] = useState<BackupProgressEntry[]>([])
   const updateSshSelection = useCallback((selection: SshBackupSelection | null) => setSshSelection(selection), [])
+  const googleDriveStatusQuery = useQuery({
+    queryKey: ['google-drive-storage'],
+    queryFn: () => getGoogleDriveStorageStatus(token!),
+    enabled: Boolean(token),
+    staleTime: 30_000,
+  })
 
   function selectedBackup(): BackupPayload {
     if (mode === 'database') {
@@ -124,6 +131,7 @@ export function NewBackupPage() {
     mutationFn: (name: string) => createBackupSchedule(token!, {
       name,
       backup: selectedBackup(),
+      storage_type: storageType,
       destination_folder: destinationFolder.trim(),
       frequency: scheduleFrequency,
       start_at: new Date(scheduleStartAt).toISOString(),
@@ -165,6 +173,7 @@ export function NewBackupPage() {
     && retentionValue <= retentionMax
     && Number.isFinite(new Date(scheduleStartAt).getTime())
     && Boolean(destinationFolder.trim())
+    && (storageType === 'local' || googleDriveStatusQuery.data?.connected === true)
     && new Date(scheduleStartAt).getTime() > Date.now()
   const portPlaceholder = defaultPorts[connection.engine]
 
@@ -237,11 +246,15 @@ export function NewBackupPage() {
                 <div className="form-field"><label className="field-label" htmlFor="schedule-start">First run</label><input id="schedule-start" type="datetime-local" required min={toLocalDateTimeInput(new Date(Date.now() + 60_000))} value={scheduleStartAt} onChange={(event) => setScheduleStartAt(event.target.value)} /></div>
                 <div className="form-field"><label className="field-label" htmlFor="schedule-retention">Keep backups for ({retentionUnit})</label><input id="schedule-retention" type="number" required min="1" max={retentionMax} value={retentionPeriod} onChange={(event) => setRetentionPeriod(event.target.value)} /></div>
               </div>
-              <div className="form-field schedule-folder-field"><label className="field-label" htmlFor="schedule-folder">Save backups to folder</label><div className="input-with-icon"><Folder size={15} /><input id="schedule-folder" required maxLength={500} value={destinationFolder} onChange={(event) => setDestinationFolder(event.target.value)} placeholder="scheduled/production" autoComplete="off" /></div><small className="field-help">Relative to the server’s BACKUP_OUTPUT_DIR. Use a folder such as scheduled/production.</small></div>
+              <div className="form-grid schedule-config-grid schedule-destination-grid">
+                <div className="form-field"><label className="field-label" htmlFor="schedule-storage">Save backups to</label><select id="schedule-storage" value={storageType} onChange={(event) => setStorageType(event.target.value as BackupStorageType)}><option value="local">Local storage</option><option value="google_drive" disabled={!googleDriveStatusQuery.data?.connected}>Google Drive{googleDriveStatusQuery.data?.connected ? '' : ' — connect first'}</option></select><small className="field-help">{storageType === 'google_drive' ? 'The folder path is created under the connected Google Drive account.' : 'The folder path is relative to the server’s BACKUP_OUTPUT_DIR.'}</small>{!googleDriveStatusQuery.data?.connected && <button className="text-button" type="button" onClick={() => navigate('/app/storage')}>Open Storage to connect Google Drive</button>}</div>
+                <div className="form-field"><label className="field-label" htmlFor="schedule-folder">Save backups to folder</label><div className="input-with-icon"><Folder size={15} /><input id="schedule-folder" required maxLength={500} value={destinationFolder} onChange={(event) => setDestinationFolder(event.target.value)} placeholder="scheduled/production" autoComplete="off" /></div><small className="field-help">{storageType === 'google_drive' ? 'Use a Drive folder path such as scheduled/production.' : 'Use a folder such as scheduled/production.'}</small></div>
+              </div>
+              {storageType === 'google_drive' && !googleDriveStatusQuery.data?.connected && <Notice>{googleDriveStatusQuery.isError ? 'Could not verify the Google Drive connection.' : 'Connect Google Drive in Storage before saving this schedule.'}</Notice>}
               <div className="schedule-name-result-row"><span className="schedule-name-result-label">NAME RESULT</span><code className="schedule-name-result-value">{scheduleNameResult || '—'}</code></div>
               <p className="schedule-config-note"><LockKeyhole size={14} /> Database credentials are encrypted for scheduled runs. Older backups are removed only after a new scheduled backup succeeds.</p>
               {scheduleMutation.isError && <Notice>{scheduleMutation.error.message}</Notice>}
-              <div className="create-row schedule-save-row"><div className="create-assurance"><CalendarClock size={15} /><span>Run {scheduleFrequency === 'hourly' ? 'every hour' : 'every day'}; keep backups from the last {retentionValue >= 1 && retentionValue <= retentionMax ? retentionValue : '—'} {retentionUnit}.</span></div><button className="button button-primary" type="submit" disabled={!canSchedule || scheduleMutation.isPending}>{scheduleMutation.isPending ? <><Loader2 size={16} className="spin" /> Saving schedule…</> : <>Save schedule <ArrowRight size={16} /></>}</button></div>
+              <div className="create-row schedule-save-row"><div className="create-assurance"><CalendarClock size={15} /><span>Run {scheduleFrequency === 'hourly' ? 'every hour' : 'every day'}; keep backups from the last {retentionValue >= 1 && retentionValue <= retentionMax ? retentionValue : '—'} {retentionUnit} in {storageType === 'google_drive' ? 'Google Drive' : 'local storage'}.</span></div><button className="button button-primary" type="submit" disabled={!canSchedule || scheduleMutation.isPending}>{scheduleMutation.isPending ? <><Loader2 size={16} className="spin" /> Saving schedule…</> : <>Save schedule <ArrowRight size={16} /></>}</button></div>
             </form>
           </section>
         </div>

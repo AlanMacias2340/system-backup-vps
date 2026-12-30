@@ -153,7 +153,7 @@ export function StoragePage() {
       </section>
 
       <div className="footnote-row"><ShieldCheck size={15} /><span>The OAuth client secret and refresh token are encrypted by the backend. The secret is not saved in browser storage.</span></div>
-      <p className="storage-setup-note">This connects the Google account. Backup jobs still use the server backup folder until Drive upload destinations are enabled.</p>
+      <p className="storage-setup-note">Connected Google Drive is available as a destination for scheduled backups. Manual backups continue to use local server storage.</p>
     </div>
   )
 }

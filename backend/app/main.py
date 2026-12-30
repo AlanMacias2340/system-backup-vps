@@ -9,7 +9,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from . import config
 from .audit import audit
@@ -29,6 +29,7 @@ from .models import (
 )
 from .schedule_store import (
     ScheduleNotFound,
+    ScheduleServiceError,
     create_schedule,
     delete_schedule,
     disable_schedules_for_connection,
@@ -43,6 +44,7 @@ from .storage_service import (
     finish_google_drive_connection,
     get_google_drive_status,
     save_google_drive_oauth_config,
+    stream_google_drive_backup,
 )
 from .ssh_service import (
     SSHHostKeyMismatch,
@@ -354,7 +356,7 @@ def save_schedule(
         schedule = create_schedule(body)
         audit("backup_schedule_created", schedule_id=schedule["id"], frequency=schedule["frequency"])
         return schedule
-    except (SSHServiceError, ScheduleNotFound) as exc:
+    except (SSHServiceError, ScheduleNotFound, ScheduleServiceError) as exc:
         code = status.HTTP_404_NOT_FOUND if isinstance(exc, ScheduleNotFound) else status.HTTP_400_BAD_REQUEST
         raise HTTPException(status_code=code, detail=str(exc))
 
@@ -409,10 +411,25 @@ def backup_status(job_id: str, _: str = Depends(require_user)) -> dict[str, obje
 
 
 @app.get("/api/backups/{job_id}/download")
-def download_backup(job_id: str, _: str = Depends(require_user)) -> FileResponse:
+def download_backup(job_id: str, _: str = Depends(require_user)) -> Response:
     job = get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Backup job not found")
+    if job.status != "completed":
+        raise HTTPException(status_code=409, detail="Backup file is not available")
+    if job.storage_type == "google_drive":
+        if not job.drive_file_id:
+            raise HTTPException(status_code=409, detail="Backup file is not available")
+        try:
+            stream = stream_google_drive_backup(job.drive_file_id)
+        except GoogleDriveServiceError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        filename = job.filename or f"backup-{job.id}.zip"
+        return StreamingResponse(
+            stream,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
     if job.status != "completed" or job.output_file is None or not job.output_file.is_file():
         raise HTTPException(status_code=409, detail="Backup file is not available")
     return FileResponse(job.output_file, filename=job.filename or job.output_file.name)

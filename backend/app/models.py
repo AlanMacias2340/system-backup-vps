@@ -133,6 +133,7 @@ class BackupScheduleCreateRequest(BaseModel):
 
     name: NonEmpty
     backup: BackupRequest
+    storage_type: Literal["local", "google_drive"] = "local"
     destination_folder: str = Field(default="scheduled", min_length=1, max_length=500)
     frequency: Literal["hourly", "daily"]
     start_at: datetime
@@ -163,7 +164,7 @@ class BackupScheduleCreateRequest(BaseModel):
             or any(part in {"", ".", ".."} for part in parts)
             or any(len(part.encode("utf-8")) > 255 for part in parts)
         ):
-            raise ValueError("Destination folder must be a relative folder inside the server backup directory.")
+            raise ValueError("Destination folder must be a relative folder path without parent traversal.")
         return "/".join(parts)
 
     @model_validator(mode="before")

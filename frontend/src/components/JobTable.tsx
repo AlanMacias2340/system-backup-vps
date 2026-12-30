@@ -32,7 +32,7 @@ export function JobTable({ jobs, compact = false }: { jobs: BackupJob[]; compact
             const isSsh = job.type === 'ssh' || job.type === 'remote'
             return (
               <tr key={job.id}>
-                <td><div className="source-cell"><span className={`source-icon${isDb ? ' source-icon-db' : isSsh ? ' source-icon-ssh' : ''}`}>{isDb ? <Database size={16} /> : isSsh ? <Server size={16} /> : <FolderOpen size={16} />}</span><span className="source-copy"><strong title={job.source || `Backup #${job.id}`}>{job.source || `Backup #${job.id}`}</strong><small>Job #{job.id}</small></span></div></td>
+                <td><div className="source-cell"><span className={`source-icon${isDb ? ' source-icon-db' : isSsh ? ' source-icon-ssh' : ''}`}>{isDb ? <Database size={16} /> : isSsh ? <Server size={16} /> : <FolderOpen size={16} />}</span><span className="source-copy"><strong title={job.source || `Backup #${job.id}`}>{job.source || `Backup #${job.id}`}</strong><small>{job.storage_type === 'google_drive' ? 'Google Drive' : 'Local storage'} · Job #{job.id}</small></span></div></td>
                 <td><span className="type-label">{isDb ? 'Database' : isSsh ? 'SSH remote' : 'Files & folders'}</span></td>
                 <td className="date-cell">{formatDate(job.created_at)}</td>
                 <td className="size-cell">{formatBytes(job.size)}</td>

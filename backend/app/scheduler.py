@@ -33,7 +33,8 @@ def _execute_schedule(schedule: dict[str, Any]) -> None:
         request = decrypt_schedule_backup(schedule["payload_ciphertext"])
         if not isinstance(request, (DatabaseBackupRequest, SSHBackupRequest)):
             raise ScheduleServiceError("Saved backup configuration is invalid.")
-        job = create_job(request, schedule_id=schedule_id)
+        storage_type = str(schedule.get("storage_type", "local"))
+        job = create_job(request, schedule_id=schedule_id, storage_type=storage_type)
         record_schedule_run(schedule_id, job.id, "running", None)
         audit("scheduled_backup_started", schedule_id=schedule_id, job_id=job.id)
         run_backup(
@@ -43,6 +44,7 @@ def _execute_schedule(schedule: dict[str, Any]) -> None:
             schedule_frequency=str(schedule["frequency"]),
             retention_period=int(schedule["retention_period"]),
             destination_folder=str(schedule["destination_folder"]),
+            storage_type=storage_type,
         )
         completed = get_job(job.id)
         if completed is None:

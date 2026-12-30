@@ -6,7 +6,9 @@ import re
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import Any, Iterator
+from urllib.parse import quote, urlsplit
 
 from cryptography.fernet import InvalidToken
 from google.auth.exceptions import RefreshError
@@ -104,12 +106,18 @@ def _client_config() -> dict[str, Any]:
     }
 
 
-def _verify_google_drive_access(refresh_token: str) -> None:
-    """Refresh the saved grant and make a minimal Drive API request."""
+def _authorized_drive_session(refresh_token: str | None = None) -> AuthorizedSession:
+    """Refresh the saved grant and return an authenticated Drive API session."""
+    token = refresh_token or _existing_refresh_token()
+    if not token:
+        raise GoogleDriveAccessError(
+            "authorization_required",
+            "Connect a Google Drive account before using Drive storage.",
+        )
     web_config = _client_config()["web"]
     credentials = Credentials(
         token=None,
-        refresh_token=refresh_token,
+        refresh_token=token,
         token_uri=web_config["token_uri"],
         client_id=web_config["client_id"],
         client_secret=web_config["client_secret"],
@@ -135,8 +143,14 @@ def _verify_google_drive_access(refresh_token: str) -> None:
             "Could not verify access to Google Drive. Check the server connection and try again.",
         ) from exc
 
+    return AuthorizedSession(credentials)
+
+
+def _verify_google_drive_access(refresh_token: str) -> None:
+    """Refresh the saved grant and make a minimal Drive API request."""
+    session = _authorized_drive_session(refresh_token)
     try:
-        with AuthorizedSession(credentials) as session:
+        with session:
             response = session.get(
                 "https://www.googleapis.com/drive/v3/files",
                 params={"pageSize": 1, "fields": "files(id)"},
@@ -158,6 +172,197 @@ def _verify_google_drive_access(refresh_token: str) -> None:
             "verification_unavailable",
             "Could not verify access to Google Drive. Check the server connection and try again.",
         )
+
+
+def ensure_google_drive_access() -> None:
+    refresh_token = _existing_refresh_token()
+    if not refresh_token:
+        raise GoogleDriveAccessError(
+            "authorization_required",
+            "Connect a Google Drive account before using Drive storage.",
+        )
+    _verify_google_drive_access(refresh_token)
+
+
+def _drive_response_json(response: Any, operation: str) -> dict[str, Any]:
+    if response.status_code in (401, 403):
+        raise GoogleDriveServiceError(f"Google Drive denied access while {operation}.")
+    if not response.ok:
+        raise GoogleDriveServiceError(f"Could not complete the Google Drive operation while {operation}.")
+    try:
+        payload = response.json()
+    except (TypeError, ValueError) as exc:
+        raise GoogleDriveServiceError(f"Google Drive returned an invalid response while {operation}.") from exc
+    if not isinstance(payload, dict):
+        raise GoogleDriveServiceError(f"Google Drive returned an invalid response while {operation}.")
+    return payload
+
+
+def _drive_folder_id(session: AuthorizedSession, folder_path: str) -> str:
+    normalized = folder_path.strip()
+    relative = PurePosixPath(normalized)
+    parts = relative.parts
+    if (
+        not normalized
+        or relative.is_absolute()
+        or "\\" in normalized
+        or "\x00" in normalized
+        or any(part in {"", ".", ".."} for part in parts)
+    ):
+        raise GoogleDriveServiceError("Google Drive folder must be a relative path without parent traversal.")
+
+    parent_id = "root"
+    folder_mime_type = "application/vnd.google-apps.folder"
+    for folder_name in parts:
+        escaped_name = folder_name.replace("\\", "\\\\").replace("'", "\\'")
+        escaped_parent = parent_id.replace("\\", "\\\\").replace("'", "\\'")
+        query = (
+            f"name = '{escaped_name}' and mimeType = '{folder_mime_type}' "
+            f"and '{escaped_parent}' in parents and trashed = false"
+        )
+        try:
+            response = session.get(
+                "https://www.googleapis.com/drive/v3/files",
+                params={"q": query, "pageSize": 100, "fields": "files(id)"},
+                timeout=10,
+            )
+        except Exception as exc:
+            raise GoogleDriveServiceError("Could not find the Google Drive destination folder.") from exc
+        payload = _drive_response_json(response, "finding the destination folder")
+        files = payload.get("files")
+        if isinstance(files, list) and files:
+            first = files[0]
+            if isinstance(first, dict) and isinstance(first.get("id"), str):
+                parent_id = first["id"]
+                continue
+
+        try:
+            response = session.post(
+                "https://www.googleapis.com/drive/v3/files",
+                params={"fields": "id"},
+                json={"name": folder_name, "mimeType": folder_mime_type, "parents": [parent_id]},
+                timeout=10,
+            )
+        except Exception as exc:
+            raise GoogleDriveServiceError("Could not create the Google Drive destination folder.") from exc
+        payload = _drive_response_json(response, "creating the destination folder")
+        created_id = payload.get("id")
+        if not isinstance(created_id, str) or not created_id:
+            raise GoogleDriveServiceError("Google Drive did not return the destination folder ID.")
+        parent_id = created_id
+    return parent_id
+
+
+def upload_backup_to_google_drive(path: Path, folder_path: str, filename: str) -> dict[str, Any]:
+    if not path.is_file():
+        raise GoogleDriveServiceError("The backup file is unavailable for Google Drive upload.")
+    size = path.stat().st_size
+    session = _authorized_drive_session()
+    try:
+        with session:
+            folder_id = _drive_folder_id(session, folder_path)
+            try:
+                response = session.post(
+                    "https://www.googleapis.com/upload/drive/v3/files",
+                    params={"uploadType": "resumable", "fields": "id,name,size"},
+                    json={"name": filename, "mimeType": "application/zip", "parents": [folder_id]},
+                    headers={
+                        "X-Upload-Content-Type": "application/zip",
+                        "X-Upload-Content-Length": str(size),
+                    },
+                    timeout=10,
+                )
+            except Exception as exc:
+                raise GoogleDriveServiceError("Could not start the Google Drive backup upload.") from exc
+            if not response.ok:
+                _drive_response_json(response, "starting the backup upload")
+            upload_url = response.headers.get("Location")
+            parsed_url = urlsplit(upload_url or "")
+            if parsed_url.scheme != "https" or parsed_url.hostname != "www.googleapis.com":
+                raise GoogleDriveServiceError("Google Drive returned an invalid backup upload URL.")
+
+            try:
+                with path.open("rb") as archive:
+                    response = session.put(
+                        upload_url,
+                        data=archive,
+                        headers={
+                            "Content-Type": "application/zip",
+                            "Content-Length": str(size),
+                        },
+                        timeout=max(30, config.BACKUP_TIMEOUT_SECONDS),
+                    )
+            except OSError as exc:
+                raise GoogleDriveServiceError("Could not read the backup file for Google Drive upload.") from exc
+            except Exception as exc:
+                raise GoogleDriveServiceError("Could not upload the backup to Google Drive.") from exc
+            payload = _drive_response_json(response, "finishing the backup upload")
+            file_id = payload.get("id")
+            if not isinstance(file_id, str) or not file_id:
+                raise GoogleDriveServiceError("Google Drive did not return the uploaded backup ID.")
+            returned_size = payload.get("size")
+            try:
+                uploaded_size = int(returned_size) if returned_size is not None else size
+            except (TypeError, ValueError):
+                uploaded_size = size
+            return {"id": file_id, "name": payload.get("name") or filename, "size": uploaded_size}
+    except GoogleDriveServiceError:
+        raise
+    except Exception as exc:
+        raise GoogleDriveServiceError("Could not upload the backup to Google Drive.") from exc
+
+
+def delete_google_drive_file(file_id: str) -> None:
+    if not file_id:
+        raise GoogleDriveServiceError("Google Drive backup ID is missing.")
+    session = _authorized_drive_session()
+    try:
+        with session:
+            try:
+                response = session.delete(
+                    f"https://www.googleapis.com/drive/v3/files/{quote(file_id, safe='')}",
+                    timeout=10,
+                )
+            except Exception as exc:
+                raise GoogleDriveServiceError("Could not remove an expired backup from Google Drive.") from exc
+            if response.status_code == 404 or response.ok:
+                return
+            _drive_response_json(response, "removing an expired backup")
+    except GoogleDriveServiceError:
+        raise
+    except Exception as exc:
+        raise GoogleDriveServiceError("Could not remove an expired backup from Google Drive.") from exc
+
+
+def stream_google_drive_backup(file_id: str) -> Iterator[bytes]:
+    if not file_id:
+        raise GoogleDriveServiceError("Google Drive backup ID is missing.")
+    session = _authorized_drive_session()
+    try:
+        response = session.get(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id, safe='')}",
+            params={"alt": "media"},
+            stream=True,
+            timeout=(10, max(30, config.BACKUP_TIMEOUT_SECONDS)),
+        )
+    except Exception as exc:
+        session.close()
+        raise GoogleDriveServiceError("Could not download the backup from Google Drive.") from exc
+    if response.status_code in (401, 403) or not response.ok:
+        response.close()
+        session.close()
+        raise GoogleDriveServiceError("Could not download the backup from Google Drive.")
+
+    def chunks():
+        try:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                if chunk:
+                    yield chunk
+        finally:
+            response.close()
+            session.close()
+
+    return chunks()
 
 
 def _flow(state: str, code_verifier: str | None = None) -> Flow:
