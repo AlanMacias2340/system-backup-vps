@@ -16,6 +16,15 @@ from . import config
 from .audit import audit
 from .auth import decode_token, issue_token, require_user
 from .database import list_tables
+from .database_profiles import (
+    DatabaseProfileError,
+    DatabaseProfileNotFound,
+    create_database_profile,
+    delete_database_profile,
+    get_database_profile,
+    list_database_profiles,
+    update_database_profile,
+)
 from .jobs import create_job, get_job, list_jobs, run_backup
 from .login_throttle import login_throttle
 from .models import (
@@ -23,6 +32,7 @@ from .models import (
     BackupScheduleCreateRequest,
     BackupScheduleUpdateRequest,
     DatabaseConnection,
+    DatabaseConnectionProfileCreateRequest,
     GoogleDriveOAuthConfigRequest,
     LoginRequest,
     SSHConnectionCreateRequest,
@@ -114,7 +124,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -184,6 +194,70 @@ def login(body: LoginRequest, request: Request) -> dict[str, str | int]:
     access_token = issue_token(body.username)
     expires_at = int(decode_token(access_token)["exp"])
     return {"access_token": access_token, "token_type": "bearer", "expires_at": expires_at}
+
+
+@app.get("/api/databases/connections")
+def database_connections(_: str = Depends(require_user)) -> list[dict[str, object]]:
+    try:
+        return list_database_profiles()
+    except (DatabaseProfileError, SSHServiceError) as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+
+@app.post("/api/databases/connections/{profile_id}/load")
+def load_database_connection(
+    profile_id: str,
+    response: Response,
+    _: str = Depends(require_user),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return get_database_profile(profile_id)
+    except DatabaseProfileNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except (DatabaseProfileError, SSHServiceError) as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+
+@app.post("/api/databases/connections", status_code=status.HTTP_201_CREATED)
+def save_database_connection(
+    body: DatabaseConnectionProfileCreateRequest,
+    _: str = Depends(require_user),
+) -> dict[str, object]:
+    try:
+        profile = create_database_profile(body)
+        audit("database_profile_created", profile_id=profile["id"], engine=profile["engine"])
+        return profile
+    except (DatabaseProfileError, SSHServiceError) as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+
+@app.put("/api/databases/connections/{profile_id}")
+def edit_database_connection(
+    profile_id: str,
+    body: DatabaseConnectionProfileCreateRequest,
+    _: str = Depends(require_user),
+) -> dict[str, object]:
+    try:
+        profile = update_database_profile(profile_id, body)
+        audit("database_profile_updated", profile_id=profile["id"], engine=profile["engine"])
+        return profile
+    except DatabaseProfileNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except (DatabaseProfileError, SSHServiceError) as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+
+@app.delete("/api/databases/connections/{profile_id}")
+def remove_database_connection(profile_id: str, _: str = Depends(require_user)) -> dict[str, bool]:
+    try:
+        deleted = delete_database_profile(profile_id)
+    except (DatabaseProfileError, SSHServiceError) as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Database connection profile not found.")
+    audit("database_profile_deleted", profile_id=profile_id)
+    return {"deleted": True}
 
 
 @app.post("/api/databases/tables")

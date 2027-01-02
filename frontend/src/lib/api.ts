@@ -111,6 +111,21 @@ export type DatabaseConnection = {
   schema?: string
 }
 
+export type SavedDatabaseConnection = {
+  id: string
+  name: string
+  engine: Engine
+  host: string
+  port: number | null
+  database: string
+  username: string
+  schema?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type DatabaseConnectionProfileInput = DatabaseConnection & { name: string }
+
 export type SshConnectionMetadata = {
   id: string | number
   name: string
@@ -187,6 +202,34 @@ export async function getTables(token: string, connection: DatabaseConnection) {
     method: 'POST',
     body: JSON.stringify(normalizeConnection(connection)),
   })
+}
+
+export function getDatabaseConnections(token: string) {
+  return request<SavedDatabaseConnection[]>('/api/databases/connections', token)
+}
+
+export function loadDatabaseConnection(token: string, profileId: string) {
+  return request<SavedDatabaseConnection & { password: string }>(`/api/databases/connections/${encodeURIComponent(profileId)}/load`, token, { method: 'POST' })
+}
+
+export function saveDatabaseConnection(token: string, input: DatabaseConnectionProfileInput) {
+  const { name, ...connection } = input
+  return request<SavedDatabaseConnection>('/api/databases/connections', token, {
+    method: 'POST',
+    body: JSON.stringify({ name: name.trim(), ...normalizeConnection(connection) }),
+  })
+}
+
+export function updateDatabaseConnection(token: string, profileId: string, input: DatabaseConnectionProfileInput) {
+  const { name, ...connection } = input
+  return request<SavedDatabaseConnection>(`/api/databases/connections/${encodeURIComponent(profileId)}`, token, {
+    method: 'PUT',
+    body: JSON.stringify({ name: name.trim(), ...normalizeConnection(connection) }),
+  })
+}
+
+export function deleteDatabaseConnection(token: string, profileId: string) {
+  return request<{ deleted: boolean }>(`/api/databases/connections/${encodeURIComponent(profileId)}`, token, { method: 'DELETE' })
 }
 
 export async function getSshHostKey(token: string, host: string, port: number) {

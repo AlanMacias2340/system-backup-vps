@@ -16,7 +16,7 @@ A backup management application with a React, Vite, and TypeScript frontend and 
    cp .env.example .env
    ```
 
-   Replace every `REPLACE_...` value. Generate `SSH_CREDENTIALS_KEY` with `python -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'`. Keep this key private and stable: saved SSH passwords and private keys are encrypted with it, and cannot be decrypted if it is lost.
+   Replace every `REPLACE_...` value. Generate `SSH_CREDENTIALS_KEY` with `python -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'`. Keep this key private and stable: saved SSH passwords and private keys, saved database passwords, and Google Drive credentials are encrypted with it, and cannot be decrypted if it is lost.
 
 2. Start the API in a Python virtual environment:
 
@@ -112,4 +112,4 @@ The first admin identity is read from `.env` at API startup. `.env` is ignored b
 
 SSH browsing and backups follow the access granted to the configured SSH/SFTP account. Use a dedicated restricted SFTP account or server-side chroot when remote access needs to be limited. Database and SSH backup output is written under `BACKUP_OUTPUT_DIR`. SSH passwords, keys, and scheduled database connection details are encrypted in the persistent profile database; generated backup files are stored in the backup volume.
 
-Database credentials are sent to the API only to inspect or back up the selected database and should not be logged or persisted. PostgreSQL, MySQL, and SQL Server support depends on the corresponding Python driver and, where the selected backup adapter uses native tools, the relevant client utility being installed on the VPS. Confirm the selected database backup format and retention policy before production use.
+Database credentials for one-time connections are sent per request and are not written to the job record. Saved database profiles keep the password encrypted in the persistent profile database; the authenticated profile list never includes passwords. PostgreSQL, MySQL, and SQL Server support depends on the corresponding Python driver and, where the selected backup adapter uses native tools, the relevant client utility being installed on the VPS. Confirm the selected database backup format and retention policy before production use.

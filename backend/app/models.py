@@ -28,6 +28,10 @@ class DatabaseConnection(BaseModel):
     database_schema: str | None = Field(default=None, alias="schema", max_length=255)
 
 
+class DatabaseConnectionProfileCreateRequest(DatabaseConnection):
+    name: NonEmpty
+
+
 class TableSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 

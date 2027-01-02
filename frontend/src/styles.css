@@ -354,6 +354,10 @@ a.nav-link { cursor: pointer; }
 .engine-chips > span { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; color: #80918b; border: 1px solid #e6ece8; border-radius: 5px; background: #fbfcfb; font-size: 9px; }
 .engine-chips > span.engine-active { color: #246e61; border-color: #cde4d8; background: #f0f7f2; }
 .connection-secure { display: inline-flex; align-items: center; gap: 4px; color: #879993; font-size: 9px; text-align: right; }
+.database-profile-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; margin: 0 0 14px; padding: 11px; border: 1px solid #e3ebe6; border-radius: 8px; background: #f9fbf9; }
+.database-profile-select-field { min-width: 0; }
+.database-profile-select-field .field-help { margin-top: 5px; }
+.database-profile-delete { min-height: 37px; }
 .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px 11px; }
 .form-field { min-width: 0; }
 .form-field input, .form-field select { height: 39px; padding: 0 10px; border-radius: 7px; font-size: 11px; }
@@ -363,6 +367,12 @@ a.nav-link { cursor: pointer; }
 .connection-note { display: flex; align-items: center; gap: 6px; color: #8a9994; font-size: 9px; line-height: 1.4; }
 .connection-note svg { flex: 0 0 auto; color: #7c9b8f; }
 .discover-actions .button { min-height: 37px; font-size: 11px; }
+.database-discover-buttons, .database-profile-save-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.database-discover-buttons .button, .database-profile-save-actions .button { min-height: 37px; padding: 0 11px; }
+.database-profile-save-form { display: grid; grid-template-columns: minmax(150px, .9fr) minmax(180px, 1fr) auto; align-items: end; gap: 11px; margin-top: 12px; padding: 12px; border: 1px solid #dfe9e2; border-radius: 8px; background: #f8fbf9; }
+.database-profile-save-copy { display: grid; gap: 4px; align-self: center; }
+.database-profile-save-copy strong { color: #405b50; font: 700 11px var(--display); }
+.database-profile-save-copy small { color: #82938a; font-size: 9px; line-height: 1.45; }
 .table-picker { margin-top: 17px; overflow: hidden; border: 1px solid #e2eae5; border-radius: 8px; }
 .table-picker-heading { display: flex; min-height: 59px; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 13px; border-bottom: 1px solid #e9efeb; background: #fafcfb; }
 .table-picker-heading h3 { display: flex; align-items: center; gap: 7px; margin: 5px 0 0; color: #38504c; font: 700 12px var(--display); }
@@ -584,6 +594,13 @@ a.nav-link { cursor: pointer; }
   .file-row { grid-template-columns: 18px 20px minmax(0,1fr) 38px; gap: 6px; padding: 0 8px; }
   .file-size { display: none; }
   .database-brand-row { gap: 7px; }
+  .database-profile-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .database-profile-delete { width: 100%; justify-content: center; }
+  .database-discover-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .database-discover-buttons .button { width: 100%; justify-content: center; padding: 0 7px; }
+  .database-profile-save-form { grid-template-columns: minmax(0, 1fr); }
+  .database-profile-save-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .database-profile-save-actions .button { justify-content: center; }
   .engine-chips { gap: 4px; }
   .engine-chips > span { padding: 5px; font-size: 8px; }
   .form-grid { grid-template-columns: 1fr; gap: 10px; }
@@ -844,6 +861,9 @@ html[data-theme="dark"] .browser-placeholder > span, html[data-theme="dark"] .da
 html[data-theme="dark"] .browser-placeholder strong, html[data-theme="dark"] .database-placeholder strong { color: #bfcec6; }
 html[data-theme="dark"] .browser-placeholder small, html[data-theme="dark"] .database-placeholder small { color: #91a29a; }
 html[data-theme="dark"] .database-brand-row { border-color: #303c36; }
+html[data-theme="dark"] .database-profile-toolbar, html[data-theme="dark"] .database-profile-save-form { border-color: #303d37; background: #1c2622; }
+html[data-theme="dark"] .database-profile-save-copy strong { color: #d3e2d7; }
+html[data-theme="dark"] .database-profile-save-copy small { color: #9aaba1; }
 html[data-theme="dark"] .engine-chips > span { color: #a2b1aa; border-color: #35413b; background: #202a26; }
 html[data-theme="dark"] .engine-chips > span.engine-active { color: #9fe0bb; border-color: #3e6951; background: #24382b; }
 html[data-theme="dark"] .table-picker { border-color: #303d37; }

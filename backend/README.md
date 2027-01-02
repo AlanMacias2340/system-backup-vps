@@ -20,6 +20,7 @@ The API refuses to enable authentication with an unchanged sample credential: th
 ## API routes
 
 - `POST /api/auth/login` — checks the initial admin account from the environment.
+- `GET` and `POST /api/databases/connections`, `POST /api/databases/connections/{id}/load`, `PUT` and `DELETE /api/databases/connections/{id}` — list, save, load, update, or delete database connection profiles. The list omits passwords; loading returns its password only to the authenticated operator and disables response caching.
 - `POST /api/databases/tables` — connects to PostgreSQL, MySQL, or SQL Server and lists base tables.
 - `POST /api/ssh/host-key` — retrieves the server fingerprint without sending login credentials.
 - `POST /api/ssh/connections` — verifies and saves a password- or private-key-based SFTP profile.
@@ -54,5 +55,5 @@ Jobs and status are held in memory for this starter. Restarting the API clears t
 
 SQL Server connections encrypt traffic and validate the server certificate by default. Set `SQLSERVER_TRUST_SERVER_CERTIFICATE=true` only when connecting to a server whose certificate cannot be validated.
 
-Database host, login, and password are supplied per request and are not written to the job record. PostgreSQL and MySQL native tools receive passwords through environment variables rather than command-line arguments. Use TLS/database network controls and restrict access to this API to trusted operators. Configure `CORS_ORIGINS` for the actual frontend origin.
+One-time database host, login, and password values are supplied per request and are not written to the job record. Saved database profile passwords are encrypted at rest with `SSH_CREDENTIALS_KEY`. PostgreSQL and MySQL native tools receive passwords through environment variables rather than command-line arguments. Use TLS/database network controls and restrict access to this API to trusted operators. Configure `CORS_ORIGINS` for the actual frontend origin.
 

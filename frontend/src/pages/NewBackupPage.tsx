@@ -1,12 +1,12 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams, useNavigate } from 'react-router'
-import { ArrowLeft, ArrowRight, CalendarClock, Check, Database, DatabaseBackup, Folder, Info, Loader2, LockKeyhole, RefreshCw, Server, ShieldCheck, Table2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarClock, Check, Database, DatabaseBackup, Folder, Info, Loader2, LockKeyhole, RefreshCw, Save, Server, ShieldCheck, Table2, Trash2 } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { GoogleDriveFolderPicker } from '../components/GoogleDriveFolderPicker'
 import { Notice } from '../components/Notice'
 import { SSHSourcePanel, type SshBackupSelection } from '../components/SSHSourcePanel'
-import { createBackup, createBackupSchedule, downloadBackup, getBackup, getGoogleDriveStorageStatus, getTables, type BackupPayload, type BackupProgressEntry, type BackupStorageType, type DatabaseConnection, type Engine, type ScheduleFrequency, type SelectedTable } from '../lib/api'
+import { createBackup, createBackupSchedule, deleteDatabaseConnection, downloadBackup, getBackup, getDatabaseConnections, getGoogleDriveStorageStatus, getTables, loadDatabaseConnection, saveDatabaseConnection, updateDatabaseConnection, type BackupPayload, type BackupProgressEntry, type BackupStorageType, type DatabaseConnection, type DatabaseConnectionProfileInput, type Engine, type ScheduleFrequency, type SelectedTable } from '../lib/api'
 
 type SourceMode = 'database' | 'ssh'
 
@@ -64,6 +64,9 @@ export function NewBackupPage() {
   const [searchParams] = useSearchParams()
   const [mode, setMode] = useState<SourceMode>(searchParams.get('type') === 'database' ? 'database' : 'ssh')
   const [connection, setConnection] = useState<DatabaseConnection>({ engine: 'postgres', host: '', port: 5432, database: '', username: '', password: '', schema: '' })
+  const [selectedDatabaseProfileId, setSelectedDatabaseProfileId] = useState('')
+  const [databaseProfileName, setDatabaseProfileName] = useState('')
+  const [showDatabaseProfileForm, setShowDatabaseProfileForm] = useState(false)
   const [selectedTables, setSelectedTables] = useState<SelectedTable[]>([])
   const [sshSelection, setSshSelection] = useState<SshBackupSelection | null>(null)
   const [scheduleName, setScheduleName] = useState('')
@@ -86,6 +89,12 @@ export function NewBackupPage() {
     enabled: Boolean(token),
     staleTime: 30_000,
   })
+  const databaseConnectionsQuery = useQuery({
+    queryKey: ['database-connections'],
+    queryFn: () => getDatabaseConnections(token!),
+    enabled: Boolean(token) && mode === 'database',
+    staleTime: 30_000,
+  })
 
   function selectedBackup(): BackupPayload {
     if (mode === 'database') {
@@ -98,6 +107,50 @@ export function NewBackupPage() {
   const tablesMutation = useMutation({
     mutationFn: () => getTables(token!, connection),
     onSuccess: () => setSelectedTables([]),
+  })
+  const loadDatabaseConnectionMutation = useMutation({
+    mutationFn: (profileId: string) => loadDatabaseConnection(token!, profileId),
+    onSuccess: (profile) => {
+      setConnection({
+        engine: profile.engine,
+        host: profile.host,
+        port: profile.port ?? defaultPorts[profile.engine],
+        database: profile.database,
+        username: profile.username,
+        password: profile.password,
+        schema: profile.schema ?? '',
+      })
+      setSelectedDatabaseProfileId(profile.id)
+      setDatabaseProfileName(profile.name)
+      setShowDatabaseProfileForm(false)
+      setSelectedTables([])
+      tablesMutation.reset()
+    },
+    onError: () => setSelectedDatabaseProfileId(''),
+  })
+  const saveDatabaseConnectionMutation = useMutation({
+    mutationFn: (profile: { id?: string; name: string }) => {
+      const input: DatabaseConnectionProfileInput = { ...connection, name: profile.name }
+      return profile.id
+        ? updateDatabaseConnection(token!, profile.id, input)
+        : saveDatabaseConnection(token!, input)
+    },
+    onSuccess: async (profile) => {
+      setSelectedDatabaseProfileId(profile.id)
+      setDatabaseProfileName(profile.name)
+      setShowDatabaseProfileForm(false)
+      await queryClient.invalidateQueries({ queryKey: ['database-connections'] })
+    },
+  })
+  const deleteDatabaseConnectionMutation = useMutation({
+    mutationFn: (profileId: string) => deleteDatabaseConnection(token!, profileId),
+    onSuccess: async (_result, profileId) => {
+      if (profileId === selectedDatabaseProfileId) {
+        setSelectedDatabaseProfileId('')
+        setDatabaseProfileName('')
+      }
+      await queryClient.invalidateQueries({ queryKey: ['database-connections'] })
+    },
   })
   const backupMutation = useMutation({
     mutationFn: async () => {
@@ -162,6 +215,33 @@ export function NewBackupPage() {
     tablesMutation.reset()
   }
 
+  function selectDatabaseProfile(profileId: string) {
+    setShowDatabaseProfileForm(false)
+    setDatabaseProfileName('')
+    if (!profileId) {
+      setSelectedDatabaseProfileId('')
+      loadDatabaseConnectionMutation.reset()
+      return
+    }
+    setSelectedDatabaseProfileId(profileId)
+    loadDatabaseConnectionMutation.mutate(profileId)
+  }
+
+  function handleSaveDatabaseProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canSaveDatabaseProfile || !databaseProfileName.trim()) return
+    saveDatabaseConnectionMutation.mutate({
+      ...(selectedDatabaseProfileId ? { id: selectedDatabaseProfileId } : {}),
+      name: databaseProfileName.trim(),
+    })
+  }
+
+  function handleDeleteDatabaseProfile() {
+    const profile = databaseConnectionsQuery.data?.find((item) => item.id === selectedDatabaseProfileId)
+    if (!selectedDatabaseProfileId || !window.confirm(`Delete saved connection “${profile?.name ?? 'this profile'}”?`)) return
+    deleteDatabaseConnectionMutation.mutate(selectedDatabaseProfileId)
+  }
+
   function toggleTable(table: SelectedTable) {
     const key = tableId(table)
     setSelectedTables((current) => current.some((item) => tableId(item) === key)
@@ -178,6 +258,15 @@ export function NewBackupPage() {
   const canStartBackup = canCreate
     && (manualStorageType === 'local'
       || (googleDriveStatusQuery.data?.connected === true && Boolean(manualDestinationFolderId || manualDestinationFolder.trim())))
+  const canSaveDatabaseProfile = Boolean(
+    connection.host.trim()
+      && connection.database.trim()
+      && connection.username.trim()
+      && connection.password
+      && Number.isInteger(connection.port)
+      && connection.port >= 1
+      && connection.port <= 65535,
+  )
   const retentionValue = Number(retentionPeriod)
   const retentionMax = scheduleFrequency === 'hourly' ? 12 : 7
   const retentionUnit = scheduleFrequency === 'hourly' ? 'hours' : 'days'
@@ -219,6 +308,20 @@ export function NewBackupPage() {
             <section className="setup-card selection-card database-card">
               <div className="setup-step-row"><span className="step-number">02</span><div><h2>Connect a database</h2><p>Enter its address and credentials to discover tables.</p></div></div>
               <div className="database-brand-row"><div className="engine-chips"><span className={connection.engine === 'postgres' ? 'engine-active' : ''}><DatabaseBackup size={14} /> PostgreSQL</span><span className={connection.engine === 'mysql' ? 'engine-active' : ''}><Database size={14} /> MySQL</span><span className={connection.engine === 'sqlserver' ? 'engine-active' : ''}><Table2 size={14} /> SQL Server</span></div><span className="connection-secure"><LockKeyhole size={12} /> Credentials are sent to your API over its configured connection.</span></div>
+              <div className="database-profile-toolbar">
+                <div className="form-field database-profile-select-field">
+                  <label className="field-label" htmlFor="saved-database-connection">Saved database connections</label>
+                  <select id="saved-database-connection" value={selectedDatabaseProfileId} onChange={(event) => selectDatabaseProfile(event.target.value)} disabled={databaseConnectionsQuery.isLoading || loadDatabaseConnectionMutation.isPending || saveDatabaseConnectionMutation.isPending}>
+                    <option value="">Enter connection manually</option>
+                    {(databaseConnectionsQuery.data ?? []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {engineLabel(profile.engine)} · {profile.host}</option>)}
+                  </select>
+                  <small className="field-help">Saved passwords are encrypted on the backup server.</small>
+                </div>
+                {selectedDatabaseProfileId && <button className="button button-secondary database-profile-delete" type="button" onClick={handleDeleteDatabaseProfile} disabled={deleteDatabaseConnectionMutation.isPending || loadDatabaseConnectionMutation.isPending}>{deleteDatabaseConnectionMutation.isPending ? <><Loader2 size={14} className="spin" /> Deleting…</> : <><Trash2 size={14} /> Delete</>}</button>}
+              </div>
+              {databaseConnectionsQuery.isError && <Notice>{databaseConnectionsQuery.error.message}</Notice>}
+              {loadDatabaseConnectionMutation.isError && <Notice>{loadDatabaseConnectionMutation.error.message}</Notice>}
+              {deleteDatabaseConnectionMutation.isError && <Notice>{deleteDatabaseConnectionMutation.error.message}</Notice>}
               <div className="form-grid">
                 <div className="form-field"><label className="field-label" htmlFor="engine">Database engine</label><select id="engine" value={connection.engine} onChange={(event) => { const engine = event.target.value as Engine; setConnection((current) => ({ ...current, engine, port: defaultPorts[engine], schema: engine === 'postgres' ? current.schema : undefined })); setSelectedTables([]); tablesMutation.reset() }}><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option><option value="sqlserver">SQL Server</option></select></div>
                 <div className="form-field"><label className="field-label" htmlFor="db-host">Host / IP address</label><input id="db-host" value={connection.host} onChange={(event) => updateConnection('host', event.target.value)} placeholder="db.example.com" autoComplete="off" /></div>
@@ -229,7 +332,26 @@ export function NewBackupPage() {
                 {connection.engine === 'postgres' && <div className="form-field"><label className="field-label" htmlFor="db-schema">Schema <span className="optional-label">OPTIONAL</span></label><input id="db-schema" value={connection.schema ?? ''} onChange={(event) => updateConnection('schema', event.target.value)} placeholder="public" autoComplete="off" /></div>}
               </div>
               {tablesMutation.isError && <Notice>{tablesMutation.error.message}</Notice>}
-              <div className="discover-actions"><div className="connection-note"><Info size={15} /><span>Credentials are used to connect for table discovery and backup requests.</span></div><button className="button button-secondary" onClick={() => tablesMutation.mutate()} disabled={!connection.host || !connection.database || !connection.username || !connection.password || connection.port < 1 || connection.port > 65535 || tablesMutation.isPending}>{tablesMutation.isPending ? <><Loader2 size={16} className="spin" /> Connecting…</> : <><RefreshCw size={15} /> Find tables</>}</button></div>
+              <div className="discover-actions">
+                <div className="connection-note"><Info size={15} /><span>Credentials are used to connect for table discovery and backup requests.</span></div>
+                <div className="database-discover-buttons">
+                  <button className="button button-secondary" type="button" onClick={() => { const selected = databaseConnectionsQuery.data?.find((profile) => profile.id === selectedDatabaseProfileId); setDatabaseProfileName(selected?.name ?? ''); setShowDatabaseProfileForm(true) }} disabled={!canSaveDatabaseProfile || loadDatabaseConnectionMutation.isPending || saveDatabaseConnectionMutation.isPending}>
+                    <Save size={14} /> {selectedDatabaseProfileId ? 'Update connection' : 'Save connection'}
+                  </button>
+                  <button className="button button-secondary" type="button" onClick={() => tablesMutation.mutate()} disabled={!connection.host || !connection.database || !connection.username || !connection.password || connection.port < 1 || connection.port > 65535 || tablesMutation.isPending || loadDatabaseConnectionMutation.isPending}>
+                    {tablesMutation.isPending ? <><Loader2 size={16} className="spin" /> Connecting…</> : <><RefreshCw size={15} /> Find tables</>}
+                  </button>
+                </div>
+              </div>
+              {showDatabaseProfileForm && <form className="database-profile-save-form" onSubmit={handleSaveDatabaseProfile}>
+                <div className="database-profile-save-copy"><strong>{selectedDatabaseProfileId ? 'Update saved connection' : 'Save connection'}</strong><small>The password is encrypted before it is stored on the backup server.</small></div>
+                <div className="form-field"><label className="field-label" htmlFor="database-profile-name">Connection name</label><input id="database-profile-name" value={databaseProfileName} onChange={(event) => setDatabaseProfileName(event.target.value)} maxLength={255} placeholder="Production database" required /></div>
+                <div className="database-profile-save-actions">
+                  <button className="button button-primary" type="submit" disabled={!canSaveDatabaseProfile || !databaseProfileName.trim() || saveDatabaseConnectionMutation.isPending}>{saveDatabaseConnectionMutation.isPending ? <><Loader2 size={14} className="spin" /> Saving…</> : selectedDatabaseProfileId ? 'Update connection' : 'Save connection'}</button>
+                  <button className="button button-secondary" type="button" onClick={() => setShowDatabaseProfileForm(false)} disabled={saveDatabaseConnectionMutation.isPending}>Cancel</button>
+                </div>
+              </form>}
+              {saveDatabaseConnectionMutation.isError && <Notice>{saveDatabaseConnectionMutation.error.message}</Notice>}
 
               {tablesMutation.data && <div className="table-picker">
                 <div className="table-picker-heading"><div><div className="eyebrow">{engineLabel(connection.engine)} <span className="eyebrow-divider">/</span> {connection.database}</div><h3>Choose tables <span className="count-chip">{tablesMutation.data.tables.length}</span></h3></div>{tablesMutation.data.tables.length > 0 && <button className="text-button" onClick={selectAllTables}>{selectedTables.length === tablesMutation.data.tables.length ? 'Clear selection' : 'Select all'}</button>}</div>
