@@ -277,6 +277,20 @@ export function NewBackupPage() {
   const databaseBackupSummary = databaseBackupScope === 'all'
     ? tablesMutation.data ? `${tablesMutation.data.tables.length} tables · full database` : 'Full database'
     : `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}`
+  const scheduleBackupTitle = mode === 'database'
+    ? connection.database || 'Database connection'
+    : sshSelection?.connectionName || 'SSH connection'
+  const scheduleBackupSource = mode === 'database'
+    ? `${engineLabel(connection.engine)} · ${connection.host || 'Host not set'}${connection.port ? `:${connection.port}` : ''}`
+    : `${sshSelection?.paths.length ?? 0} remote ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`
+  const scheduleBackupScope = mode === 'database'
+    ? databaseBackupScope === 'all' ? 'Full database' : `${selectedTables.length} selected ${selectedTables.length === 1 ? 'table' : 'tables'}`
+    : 'Selected remote paths'
+  const scheduleBackupContents = mode === 'database'
+    ? databaseBackupScope === 'all'
+      ? tablesMutation.data ? `${tablesMutation.data.tables.length} discovered base tables` : 'Ready to back up without table discovery'
+      : `${selectedTables.slice(0, 3).map(({ schema, name }) => schema ? `${schema}.${name}` : name).join(', ')}${selectedTables.length > 3 ? ` +${selectedTables.length - 3} more` : ''}`
+    : sshSelection?.paths.slice(0, 2).join(', ') || 'Choose remote paths to include'
   const retentionValue = Number(retentionPeriod)
   const retentionMax = scheduleFrequency === 'hourly' ? 12 : 7
   const retentionUnit = scheduleFrequency === 'hourly' ? 'hours' : 'days'
@@ -427,8 +441,16 @@ export function NewBackupPage() {
           <section className="setup-card schedule-config-card">
             <div className="setup-step-row"><span className="step-number"><CalendarClock size={16} /></span><div><h2>Save a backup schedule</h2><p>Run this same selection automatically and retain backups for a time window.</p></div></div>
             <form className="schedule-config-form" onSubmit={(event) => { event.preventDefault(); const nameResult = buildScheduleNameResult(scheduleName); setScheduleNameResult(nameResult); scheduleMutation.mutate(nameResult) }}>
+              <section className="schedule-config-section" aria-labelledby="schedule-backup-heading">
+                <div className="schedule-config-section-heading"><span>01</span><div><strong id="schedule-backup-heading">Backup details</strong><small>Confirm what this schedule will back up.</small></div></div>
+                <div className="schedule-backup-summary">
+                  <span className={`schedule-backup-icon${mode === 'database' ? ' schedule-backup-icon-database' : ''}`}>{mode === 'database' ? <Database size={17} /> : <Server size={17} />}</span>
+                  <div className="schedule-backup-copy"><strong>{scheduleBackupTitle}</strong><small>{scheduleBackupSource}</small><small className="schedule-backup-contents">{scheduleBackupContents}</small></div>
+                  <span className="schedule-backup-scope">{scheduleBackupScope}</span>
+                </div>
+              </section>
               <section className="schedule-config-section" aria-labelledby="schedule-details-heading">
-                <div className="schedule-config-section-heading"><span>01</span><div><strong id="schedule-details-heading">Schedule details</strong><small>Set the timing and retention window.</small></div></div>
+                <div className="schedule-config-section-heading"><span>02</span><div><strong id="schedule-details-heading">Schedule details</strong><small>Set the timing and retention window.</small></div></div>
                 <div className="form-grid schedule-config-grid">
                   <div className="form-field"><label className="field-label" htmlFor="schedule-name">Schedule name</label><input id="schedule-name" required maxLength={231} value={scheduleName} onChange={(event) => { const name = event.target.value.toLowerCase().replace(/\s+/g, '-'); setScheduleName(name); setScheduleNameResult(buildScheduleNameResult(name)) }} autoComplete="off" /></div>
                   <div className="form-field"><label className="field-label" htmlFor="schedule-frequency">Repeat</label><select id="schedule-frequency" value={scheduleFrequency} onChange={(event) => { const frequency = event.target.value as ScheduleFrequency; setScheduleFrequency(frequency); setRetentionPeriod('1') }}><option value="hourly">Every hour</option><option value="daily">Every day</option></select></div>
@@ -437,7 +459,7 @@ export function NewBackupPage() {
                 </div>
               </section>
               <section className="schedule-config-section schedule-destination-section" aria-labelledby="schedule-destination-heading">
-                <div className="schedule-config-section-heading"><span>02</span><div><strong id="schedule-destination-heading">Storage destination</strong><small>Choose where scheduled backup files will be saved.</small></div></div>
+                <div className="schedule-config-section-heading"><span>03</span><div><strong id="schedule-destination-heading">Storage destination</strong><small>Choose where scheduled backup files will be saved.</small></div></div>
                 <div className="schedule-destination-fields">
                   <div className="form-field schedule-storage-field"><label className="field-label" htmlFor="schedule-storage">Save backups to</label><select id="schedule-storage" value={storageType} onChange={(event) => { const selected = event.target.value as BackupStorageType; setStorageType(selected); if (selected === 'local') setDestinationFolderId(null) }}><option value="local">Local storage</option><option value="google_drive" disabled={!googleDriveStatusQuery.data?.connected}>Google Drive{googleDriveStatusQuery.data?.connected ? '' : ' — connect first'}</option></select><small className="field-help">{storageType === 'google_drive' ? 'Choose a Drive folder or enter a path to create one.' : 'Saved under the server’s BACKUP_OUTPUT_DIR.'}</small>{!googleDriveStatusQuery.data?.connected && <button className="text-button" type="button" onClick={() => navigate('/app/storage')}>Open Storage to connect Google Drive</button>}</div>
                   <div className="form-field schedule-folder-field"><label className="field-label" htmlFor="schedule-folder">Save backups to folder</label>{storageType === 'google_drive' && token ? <GoogleDriveFolderPicker id="schedule-folder" token={token} value={destinationFolder} folderId={destinationFolderId} onChange={(value, folderId) => { setDestinationFolder(value); setDestinationFolderId(folderId ?? null) }} disabled={!googleDriveStatusQuery.data?.connected || scheduleMutation.isPending} /> : <><div className="input-with-icon"><Folder size={15} /><input id="schedule-folder" required maxLength={500} value={destinationFolder} onChange={(event) => { setDestinationFolder(event.target.value); setDestinationFolderId(null) }} placeholder="scheduled/production" autoComplete="off" /></div><small className="field-help">Enter a folder relative to the local backup directory.</small></>}</div>
