@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
@@ -78,6 +79,20 @@ class _OAuthCallbackAccessLogFilter(logging.Filter):
 
 
 logging.getLogger("uvicorn.access").addFilter(_OAuthCallbackAccessLogFilter())
+
+
+def _safe_database_driver_code(exc: Exception) -> str | None:
+    """Return only a structured SQLSTATE/driver number, never driver text."""
+    sqlstate = getattr(exc, "sqlstate", None)
+    if isinstance(sqlstate, str) and re.fullmatch(r"[A-Z0-9]{5}", sqlstate.upper()):
+        return sqlstate.upper()
+
+    for argument in getattr(exc, "args", ()):
+        if isinstance(argument, int) and 0 <= argument <= 999999:
+            return str(argument)
+        if isinstance(argument, str) and re.fullmatch(r"[A-Z0-9]{5}", argument.strip().upper()):
+            return argument.strip().upper()
+    return None
 
 
 @asynccontextmanager
@@ -178,8 +193,15 @@ def tables(
 ) -> dict[str, list[dict[str, str]]]:
     try:
         return {"tables": list_tables(body)}
-    except Exception:
+    except Exception as exc:
         # Connection errors can contain sensitive host and account information.
+        # Log only the selected engine, exception class, and structured driver code.
+        logging.getLogger("backup_manager.database").warning(
+            "database_table_discovery_failed engine=%s exception_type=%s driver_code=%s",
+            body.engine,
+            type(exc).__name__,
+            _safe_database_driver_code(exc) or "unavailable",
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Could not connect or list tables. Check the database settings and API host drivers.",
