@@ -68,7 +68,7 @@ def list_tables(connection: DatabaseConnection) -> list[dict[str, str]]:
                        FROM information_schema.tables
                        WHERE table_type = 'BASE TABLE'
                          AND table_schema NOT IN ('information_schema', 'pg_catalog')
-                         AND (%s IS NULL OR table_schema = %s)
+                         AND (%s::text IS NULL OR table_schema = %s)
                        ORDER BY table_schema, table_name""",
                     (connection.database_schema, connection.database_schema),
                 )
