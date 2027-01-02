@@ -212,13 +212,9 @@ class BackupScheduleCreateRequest(BaseModel):
     @field_validator("name")
     @classmethod
     def normalize_schedule_name(cls, value: str) -> str:
-        normalized = re.sub(r"-+", "-", re.sub(r"\s+", "-", value.strip()).lower()).strip("-")
+        normalized = " ".join(value.split())
         if not normalized:
-            raise ValueError("Schedule name must contain a non-space character.")
-        has_timestamp = re.search(r"-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}-utc$", normalized)
-        max_length = 255 if has_timestamp else 231
-        if len(normalized) > max_length:
-            raise ValueError(f"Schedule name cannot exceed {max_length} characters in this format.")
+            raise ValueError("Schedule title must contain a non-space character.")
         return normalized
 
     @field_validator("destination_folder")

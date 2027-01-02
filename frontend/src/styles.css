@@ -646,13 +646,12 @@ a.nav-link { cursor: pointer; }
 .schedule-backup-copy small { overflow: hidden; color: #82938a; font-size: 9px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .schedule-backup-copy .schedule-backup-contents { color: #65796e; }
 .schedule-backup-scope { flex: 0 0 auto; padding: 5px 8px; color: #427957; border: 1px solid #d2e6d6; border-radius: 999px; background: #eff8f0; font-size: 9px; font-weight: 700; }
-.schedule-config-grid { grid-template-columns: minmax(0, 1.3fr) minmax(145px, .8fr); align-items: end; gap: 12px; }
+.schedule-name-fields { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: start; gap: 12px; }
+.form-field .schedule-file-name-input { color: #34504a; border-color: #e2ebe6; background: #f8fbf9; font-family: var(--mono); font-size: 10px; }
+.schedule-config-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; }
 .schedule-destination-fields { display: grid; gap: 13px; }
 .schedule-storage-field { max-width: 360px; }
 .schedule-folder-field { min-width: 0; }
-.schedule-name-result-row { display: grid; grid-template-columns: 86px minmax(0, 1fr); align-items: start; gap: 10px; padding: 10px 12px; border: 1px solid #e2ebe6; border-radius: 8px; background: #f8fbf9; }
-.schedule-name-result-label { padding-top: 2px; color: #718480; font-size: 9px; font-weight: 700; letter-spacing: .08em; }
-.schedule-name-result-value { min-width: 0; color: #34504a; font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
 .schedule-config-note { display: flex; align-items: center; gap: 8px; margin: 0; color: #718480; font-size: 11px; line-height: 1.5; }
 .schedule-config-note svg { flex: 0 0 auto; color: #34796d; }
 .schedule-save-row { margin-top: 1px; }
@@ -729,6 +728,7 @@ a.nav-link { cursor: pointer; }
   .schedule-last-error { grid-row: 3; }
 }
 @media (max-width: 760px) {
+  .schedule-name-fields { grid-template-columns: 1fr; }
   .schedule-config-grid { grid-template-columns: 1fr; }
   .schedule-storage-field { max-width: none; }
   .schedule-config-note { align-items: flex-start; }
@@ -864,7 +864,6 @@ html[data-theme="dark"] .server-path-note,
 html[data-theme="dark"] .browser-toolbar,
 html[data-theme="dark"] .browser-footer,
 html[data-theme="dark"] .table-picker-heading,
-html[data-theme="dark"] .schedule-name-result-row,
 html[data-theme="dark"] .ssh-intro,
 html[data-theme="dark"] .ssh-host-key-block { color: #a5b5ae; border-color: #303d37; background: #202a26; }
 html[data-theme="dark"] .note-icon { color: #98cfb1; background: #293b30; }
@@ -949,8 +948,7 @@ html[data-theme="dark"] .ssh-fingerprint-value { color: #a9c8bc; }
 html[data-theme="dark"] .host-key-confirm { color: #b1c1b9; }
 html[data-theme="dark"] .ssh-save-row, html[data-theme="dark"] .ssh-footer-note { border-color: #303d37; }
 html[data-theme="dark"] .ssh-root-badge { color: #a7b7ac; border-color: #344139; background: #202a25; }
-html[data-theme="dark"] .schedule-name-result-label { color: #9daea6; }
-html[data-theme="dark"] .schedule-name-result-value { color: #c4d4cb; }
+html[data-theme="dark"] .form-field .schedule-file-name-input { color: #c4d4cb; border-color: #303d37; background: #202a26; }
 html[data-theme="dark"] .schedule-row { border-color: #2b3832; }
 html[data-theme="dark"] .schedule-icon { color: #9cdbb9; border-color: #365442; background: #24382c; }
 html[data-theme="dark"] .schedule-icon-database { color: #a5c7e2; border-color: #354652; background: #263640; }

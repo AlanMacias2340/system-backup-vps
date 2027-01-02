@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 import zipfile
 from dataclasses import dataclass, field
@@ -19,6 +20,22 @@ from .ssh_service import SSHProfileNotFound, SSHServiceError, backup_remote_file
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _scheduled_backup_filename(schedule_name: str) -> str:
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M-%S-utc")
+    suffix = f"-{timestamp}.zip"
+    safe_name = re.sub(r"[^\w.-]+", "-", schedule_name.strip().lower(), flags=re.UNICODE)
+    safe_name = re.sub(r"-+", "-", safe_name).strip(".-")
+    if not safe_name:
+        safe_name = "scheduled-backup"
+
+    # Keep the complete filename within common filesystem component limits.
+    max_name_bytes = 255 - len(suffix.encode("utf-8"))
+    safe_name = safe_name.encode("utf-8")[:max_name_bytes].decode("utf-8", errors="ignore").rstrip(".-")
+    if not safe_name:
+        safe_name = "scheduled-backup"
+    return f"{safe_name}{suffix}"
 
 
 def _remove_partial(path: Path | None) -> None:
@@ -146,6 +163,7 @@ def run_backup(
     request: DatabaseBackupRequest | SSHBackupRequest,
     *,
     schedule_id: str | None = None,
+    schedule_name: str | None = None,
     schedule_frequency: str = "daily",
     retention_period: int = 7,
     destination_folder: str | None = None,
@@ -166,8 +184,13 @@ def run_backup(
     try:
         _update_progress(job, "Preparing destination folder")
         output_directory = _resolve_output_directory(".staging" if storage_type == "google_drive" else destination_folder)
+        backup_filename = (
+            _scheduled_backup_filename(schedule_name)
+            if schedule_id is not None and schedule_name
+            else f"{job.id}.zip"
+        )
         if isinstance(request, DatabaseBackupRequest):
-            output_file = output_directory / f"{job.id}.zip"
+            output_file = output_directory / backup_filename
             job.filename = output_file.name
             job.output_file = output_file
             _update_progress(job, "Exporting selected database data")
@@ -184,7 +207,7 @@ def run_backup(
                 partial_file = None
             _update_progress(job, "Verifying database ZIP archive")
         else:
-            output_file = output_directory / f"{job.id}.zip"
+            output_file = output_directory / backup_filename
             job.filename = output_file.name
             job.output_file = output_file
             backup_remote_files(

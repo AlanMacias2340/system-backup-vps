@@ -41,6 +41,7 @@ def _execute_schedule(schedule: dict[str, Any]) -> None:
             job.id,
             request,
             schedule_id=schedule_id,
+            schedule_name=str(schedule["name"]),
             schedule_frequency=str(schedule["frequency"]),
             retention_period=int(schedule["retention_period"]),
             destination_folder=str(schedule["destination_folder"]),
