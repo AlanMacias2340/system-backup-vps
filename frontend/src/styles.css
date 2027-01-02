@@ -951,6 +951,7 @@ html[data-theme="dark"] .reveal-button:hover { color: #a4e0bd; }
 .review-destination-fields { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); align-items: start; gap: 12px; }
 .review-storage-type-field, .review-folder-field { min-width: 0; }
 .review-storage-type-field { max-width: 390px; }
+.review-folder-field { grid-column: 1 / -1; }
 .review-start-row { padding-top: 14px; border-top: 1px solid #e8eee9; }
 .schedule-folder-field .input-with-icon input { padding-left: 36px; }
 .field-help { display: block; margin-top: 6px; color: #899a93; font-size: 10px; line-height: 1.45; }
