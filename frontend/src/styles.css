@@ -598,8 +598,18 @@ a.nav-link { cursor: pointer; }
   .footnote-row { align-items: flex-start; line-height: 1.5; }
   .jobs-table { min-width: 690px; }
 }
-.schedule-config-form { display: grid; gap: 14px; }
-.schedule-config-grid { grid-template-columns: minmax(180px, 1.3fr) minmax(125px, .8fr) minmax(190px, 1.1fr) minmax(100px, .7fr); align-items: end; }
+.schedule-config-form { display: grid; gap: 18px; }
+.schedule-config-section { display: grid; gap: 11px; }
+.schedule-destination-section { padding-top: 15px; border-top: 1px solid #e8eee9; }
+.schedule-config-section-heading { display: flex; align-items: center; gap: 9px; }
+.schedule-config-section-heading > span { display: grid; width: 25px; height: 25px; flex: 0 0 auto; place-items: center; color: #438269; border: 1px solid #d5e7db; border-radius: 8px; background: #f0f7f1; font: 10px var(--mono); }
+.schedule-config-section-heading > div { display: grid; gap: 2px; }
+.schedule-config-section-heading strong { color: #39574b; font: 700 11px var(--display); }
+.schedule-config-section-heading small { color: #899a91; font-size: 9px; line-height: 1.4; }
+.schedule-config-grid { grid-template-columns: minmax(0, 1.3fr) minmax(145px, .8fr); align-items: end; gap: 12px; }
+.schedule-destination-fields { display: grid; gap: 13px; }
+.schedule-storage-field { max-width: 360px; }
+.schedule-folder-field { min-width: 0; }
 .schedule-name-result-row { display: grid; grid-template-columns: 86px minmax(0, 1fr); align-items: start; gap: 10px; padding: 10px 12px; border: 1px solid #e2ebe6; border-radius: 8px; background: #f8fbf9; }
 .schedule-name-result-label { padding-top: 2px; color: #718480; font-size: 9px; font-weight: 700; letter-spacing: .08em; }
 .schedule-name-result-value { min-width: 0; color: #34504a; font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
@@ -680,6 +690,7 @@ a.nav-link { cursor: pointer; }
 }
 @media (max-width: 760px) {
   .schedule-config-grid { grid-template-columns: 1fr; }
+  .schedule-storage-field { max-width: none; }
   .schedule-config-note { align-items: flex-start; }
   .schedule-row { grid-template-columns: minmax(0, 1fr) auto; gap: 13px 8px; }
   .schedule-row-main { grid-column: 1 / -1; }
@@ -927,8 +938,6 @@ html[data-theme="dark"] .login-divider span { background: #34413a; }
 html[data-theme="dark"] .input-hint, html[data-theme="dark"] .password-note, html[data-theme="dark"] .reveal-button { color: #82968b; }
 html[data-theme="dark"] .reveal-button:hover { color: #a4e0bd; }
 
-.schedule-folder-field { margin-top: 2px; }
-.schedule-destination-grid { grid-template-columns: minmax(180px, .8fr) minmax(220px, 1.2fr); }
 .review-storage-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; margin-top: 15px; }
 .schedule-folder-field .input-with-icon input { padding-left: 36px; }
 .field-help { display: block; margin-top: 6px; color: #899a93; font-size: 10px; line-height: 1.45; }
@@ -968,15 +977,16 @@ html[data-theme="dark"] .reveal-button:hover { color: #a4e0bd; }
 .backup-progress-log time { flex: 0 0 auto; color: #9aa9a3; font: 9px var(--mono); }
 .backup-progress-log span { min-width: 0; overflow-wrap: anywhere; }
 .backup-button-label { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 760px) {
-  .schedule-destination-grid { grid-template-columns: 1fr; }
-}
 @media (max-width: 560px) {
   .drive-folder-picker-actions { flex: 1 1 100%; }
   .drive-folder-picker-actions .button { flex: 1 1 130px; }
 }
 .schedule-folder { overflow-wrap: anywhere; }
 html[data-theme="dark"] .field-help { color: #9aaba3; }
+html[data-theme="dark"] .schedule-destination-section { border-color: #303d37; }
+html[data-theme="dark"] .schedule-config-section-heading > span { color: #a4d8b8; border-color: #345442; background: #22362b; }
+html[data-theme="dark"] .schedule-config-section-heading strong { color: #d3e2d7; }
+html[data-theme="dark"] .schedule-config-section-heading small { color: #9aaba1; }
 html[data-theme="dark"] .drive-folder-browser { color: #b6c8bc; border-color: #39483e; background: #1c2721; }
 html[data-theme="dark"] .drive-folder-browser-heading strong { color: #d3e2d7; }
 html[data-theme="dark"] .drive-folder-browser-heading small, html[data-theme="dark"] .drive-folder-scope-note, html[data-theme="dark"] .drive-folder-browser-message { color: #9aaba1; }
