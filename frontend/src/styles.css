@@ -704,8 +704,26 @@ a.nav-link { cursor: pointer; }
 .schedule-facts > span { display: grid; min-width: 0; gap: 5px; }
 .schedule-facts small { color: #9ba8a3; font: 500 8px/1.2 var(--mono); letter-spacing: .07em; }
 .schedule-facts strong { overflow: hidden; color: #475d58; font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.schedule-row-actions { display: flex; align-items: center; gap: 4px; }
+.schedule-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .schedule-action { min-height: 34px; padding: 0 10px; font-size: 11px; }
+.schedule-dialog-backdrop { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 22px; background: #102019a8; }
+.schedule-dialog { width: min(590px, 100%); max-height: min(82vh, 700px); overflow: auto; padding: 20px; border: 1px solid #dfe8e2; border-radius: 12px; background: #fff; box-shadow: 0 20px 70px #07110c40; }
+.schedule-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; margin-bottom: 16px; }
+.schedule-dialog-header h2 { margin: 4px 0 3px; color: #233d36; font: 700 17px var(--display); }
+.schedule-dialog-header p { margin: 0; color: #788a81; font-size: 11px; overflow-wrap: anywhere; }
+.schedule-log-summary { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border: 1px solid #e6ede8; border-radius: 8px; background: #f7faf8; }
+.schedule-log-summary > span:last-child { color: #455b52; font-size: 11px; line-height: 1.45; }
+.schedule-log-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 12px 1px; color: #85948c; font-size: 10px; }
+.schedule-log-meta strong { color: #52665d; font-weight: 600; }
+.schedule-log-list { display: grid; max-height: 330px; overflow: auto; gap: 0; margin: 0; padding: 0; list-style: none; border: 1px solid #e8eee9; border-radius: 8px; }
+.schedule-log-list li { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 10px; padding: 9px 10px; border-bottom: 1px solid #edf1ee; }
+.schedule-log-list li:last-child { border-bottom: 0; }
+.schedule-log-list time { color: #8c9a93; font: 10px var(--mono); }
+.schedule-log-list li span { color: #40584e; font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.schedule-log-empty, .schedule-log-loading { display: flex; align-items: center; gap: 9px; padding: 17px 12px; color: #73847b; border: 1px dashed #dfe8e2; border-radius: 8px; background: #f9fbfa; font-size: 11px; line-height: 1.5; }
+.schedule-log-empty-copy { margin: 0; color: #87958f; font-size: 11px; }
+.schedule-dialog-time-field { margin-bottom: 17px; }
+.schedule-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .schedule-status { display: inline-flex; width: fit-content; align-items: center; padding: 4px 7px; border-radius: 5px; color: #6f817c; background: #f0f3f1; font-size: 9px; font-weight: 600; }
 .schedule-status-completed { color: #287251; background: #e9f5ed; }
 .schedule-status-running, .schedule-status-queued { color: #246778; background: #eaf4f7; }
@@ -724,7 +742,7 @@ a.nav-link { cursor: pointer; }
   .schedule-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .schedule-row { grid-template-columns: minmax(170px, 1fr) minmax(260px, 1.3fr); gap: 13px; }
   .schedule-facts { grid-column: 1 / -1; grid-row: 2; }
-  .schedule-row-actions { grid-column: 2; grid-row: 1; justify-self: end; }
+  .schedule-row-actions { grid-column: 2; grid-row: 1; width: 100%; justify-self: end; }
   .schedule-last-error { grid-row: 3; }
 }
 @media (max-width: 760px) {
@@ -735,7 +753,7 @@ a.nav-link { cursor: pointer; }
   .schedule-row { grid-template-columns: minmax(0, 1fr) auto; gap: 13px 8px; }
   .schedule-row-main { grid-column: 1 / -1; }
   .schedule-facts { grid-column: 1 / -1; grid-row: auto; grid-template-columns: minmax(0, 1fr) minmax(74px, .7fr) minmax(95px, .8fr); gap: 8px; }
-  .schedule-row-actions { grid-column: 1 / -1; grid-row: auto; justify-self: end; }
+  .schedule-row-actions { grid-column: 1 / -1; grid-row: auto; width: 100%; justify-self: end; }
   .schedule-last-error { grid-column: 1 / -1; grid-row: auto; margin: 0; }
   .schedule-save-row { align-items: stretch; }
   .schedule-save-row .create-assurance { align-items: flex-start; }
@@ -949,6 +967,15 @@ html[data-theme="dark"] .host-key-confirm { color: #b1c1b9; }
 html[data-theme="dark"] .ssh-save-row, html[data-theme="dark"] .ssh-footer-note { border-color: #303d37; }
 html[data-theme="dark"] .ssh-root-badge { color: #a7b7ac; border-color: #344139; background: #202a25; }
 html[data-theme="dark"] .form-field .schedule-file-name-input { color: #c4d4cb; border-color: #303d37; background: #202a26; }
+html[data-theme="dark"] .schedule-dialog { color: #b7c8bf; border-color: #303d37; background: #19231e; }
+html[data-theme="dark"] .schedule-dialog-header h2 { color: #d3e1d8; }
+html[data-theme="dark"] .schedule-dialog-header p, html[data-theme="dark"] .schedule-log-meta { color: #91a299; }
+html[data-theme="dark"] .schedule-log-meta strong { color: #c0d0c6; }
+html[data-theme="dark"] .schedule-log-summary, html[data-theme="dark"] .schedule-log-empty, html[data-theme="dark"] .schedule-log-loading { color: #a5b5ac; border-color: #34433a; background: #202a25; }
+html[data-theme="dark"] .schedule-log-summary > span:last-child, html[data-theme="dark"] .schedule-log-list li span { color: #c0cec5; }
+html[data-theme="dark"] .schedule-log-list { border-color: #34433a; }
+html[data-theme="dark"] .schedule-log-list li { border-color: #303d37; }
+html[data-theme="dark"] .schedule-log-list time, html[data-theme="dark"] .schedule-log-empty-copy { color: #91a299; }
 html[data-theme="dark"] .schedule-row { border-color: #2b3832; }
 html[data-theme="dark"] .schedule-icon { color: #9cdbb9; border-color: #365442; background: #24382c; }
 html[data-theme="dark"] .schedule-icon-database { color: #a5c7e2; border-color: #354652; background: #263640; }

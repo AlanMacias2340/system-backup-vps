@@ -281,6 +281,35 @@ def set_schedule_enabled(schedule_id: str, enabled: bool) -> dict[str, Any]:
         connection.close()
 
 
+def set_schedule_next_run(schedule_id: str, next_run_at: datetime) -> dict[str, Any]:
+    if next_run_at.tzinfo is None or next_run_at.utcoffset() is None:
+        raise ScheduleServiceError("Next backup time must include a timezone.")
+    if next_run_at.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+        raise ScheduleServiceError("Next backup time must be in the future.")
+
+    connection = _open_schedule_store()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("SELECT id FROM backup_schedules WHERE id = ?", (schedule_id,)).fetchone()
+        if row is None:
+            raise ScheduleNotFound("Backup schedule not found")
+        connection.execute(
+            "UPDATE backup_schedules SET next_run_at = ? WHERE id = ?",
+            (_utc_iso(next_run_at), schedule_id),
+        )
+        connection.commit()
+        updated = connection.execute("SELECT * FROM backup_schedules WHERE id = ?", (schedule_id,)).fetchone()
+        return _public_schedule(updated)
+    except ScheduleNotFound:
+        connection.rollback()
+        raise
+    except sqlite3.Error as exc:
+        connection.rollback()
+        raise SSHServiceError("Could not update the backup schedule time.") from exc
+    finally:
+        connection.close()
+
+
 def delete_schedule(schedule_id: str) -> bool:
     connection = _open_schedule_store()
     try:

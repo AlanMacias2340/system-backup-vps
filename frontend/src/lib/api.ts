@@ -292,6 +292,13 @@ export async function setBackupScheduleEnabled(token: string, id: string, enable
   })
 }
 
+export async function setBackupScheduleNextRun(token: string, id: string, nextRunAt: string) {
+  return request<BackupSchedule>(`/api/schedules/${encodeURIComponent(id)}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify({ next_run_at: nextRunAt }),
+  })
+}
+
 export async function deleteBackupSchedule(token: string, id: string) {
   return request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(id)}`, token, { method: 'DELETE' })
 }

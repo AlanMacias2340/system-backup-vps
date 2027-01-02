@@ -286,5 +286,17 @@ class BackupScheduleCreateRequest(BaseModel):
 class BackupScheduleUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool
+    enabled: bool | None = None
+    next_run_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_update_target(self) -> "BackupScheduleUpdateRequest":
+        if (self.enabled is None) == (self.next_run_at is None):
+            raise ValueError("Set either the enabled state or the next backup time.")
+        if self.next_run_at is not None:
+            if self.next_run_at.tzinfo is None or self.next_run_at.utcoffset() is None:
+                raise ValueError("Next backup time must include a timezone.")
+            if self.next_run_at.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+                raise ValueError("Next backup time must be in the future.")
+        return self
 

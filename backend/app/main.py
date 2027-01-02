@@ -46,6 +46,7 @@ from .schedule_store import (
     disable_schedules_for_connection,
     list_schedules,
     set_schedule_enabled,
+    set_schedule_next_run,
 )
 from .scheduler import start_scheduler, stop_scheduler
 from .storage_service import (
@@ -523,11 +524,19 @@ def update_schedule(
     _: str = Depends(require_user),
 ) -> dict[str, object]:
     try:
-        schedule = set_schedule_enabled(schedule_id, body.enabled)
-        audit("backup_schedule_enabled" if body.enabled else "backup_schedule_paused", schedule_id=schedule_id)
+        if body.enabled is not None:
+            schedule = set_schedule_enabled(schedule_id, body.enabled)
+            audit("backup_schedule_enabled" if body.enabled else "backup_schedule_paused", schedule_id=schedule_id)
+        elif body.next_run_at is not None:
+            schedule = set_schedule_next_run(schedule_id, body.next_run_at)
+            audit("backup_schedule_rescheduled", schedule_id=schedule_id)
+        else:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Choose a schedule update.")
         return schedule
     except ScheduleNotFound as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except ScheduleServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except SSHServiceError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
