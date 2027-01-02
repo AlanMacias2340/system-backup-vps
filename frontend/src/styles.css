@@ -958,6 +958,8 @@ html[data-theme="dark"] .reveal-button:hover { color: #a4e0bd; }
 .drive-folder-picker { display: grid; gap: 7px; }
 .drive-folder-picker-input-row { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 8px; }
 .drive-folder-picker-input-row > .input-with-icon { min-width: 180px; }
+.drive-folder-picker .input-with-icon > svg { left: 14px; pointer-events: none; }
+.drive-folder-picker .input-with-icon input { padding-left: 44px; }
 .drive-folder-picker-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; }
 .drive-folder-picker-input-row .button { flex: 0 0 auto; }
 .drive-folder-picker-actions .button { min-height: 34px; padding: 0 9px; font-size: 10px; }
