@@ -339,39 +339,6 @@ def disable_schedules_for_connection(connection_id: str) -> int:
         connection.close()
 
 
-def claim_due_schedules() -> list[dict[str, Any]]:
-    now = datetime.now(timezone.utc)
-    now_iso = _utc_iso(now)
-    connection = _open_schedule_store()
-    try:
-        connection.execute("BEGIN IMMEDIATE")
-        rows = connection.execute(
-            "SELECT * FROM backup_schedules WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at",
-            (now_iso,),
-        ).fetchall()
-        claimed: list[dict[str, Any]] = []
-        for row in rows:
-            due = datetime.fromisoformat(row["next_run_at"])
-            next_run = _next_occurrence(due, row["frequency"], now)
-            connection.execute(
-                """UPDATE backup_schedules
-                   SET next_run_at = ?, last_run_at = ?, last_status = 'queued',
-                       last_job_id = NULL, last_error = NULL
-                   WHERE id = ? AND enabled = 1""",
-                (_utc_iso(next_run), now_iso, row["id"]),
-            )
-            record = dict(row)
-            record["next_run_at"] = _utc_iso(next_run)
-            claimed.append(record)
-        connection.commit()
-        return claimed
-    except sqlite3.Error as exc:
-        connection.rollback()
-        raise SSHServiceError("Could not load due backup schedules.") from exc
-    finally:
-        connection.close()
-
-
 def decrypt_schedule_backup(ciphertext: bytes) -> DatabaseBackupRequest | SSHBackupRequest:
     try:
         payload = json.loads(_fernet().decrypt(ciphertext).decode("utf-8"))

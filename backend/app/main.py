@@ -6,7 +6,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,7 +25,8 @@ from .database_profiles import (
     list_database_profiles,
     update_database_profile,
 )
-from .jobs import create_job, get_job, list_jobs, run_backup
+from .jobs import create_job, discard_job, enqueue_backup_job, get_job, list_jobs
+from .job_store import BackupQueueFull
 from .login_throttle import login_throttle
 from .models import (
     BackupCreateRequest,
@@ -467,7 +468,6 @@ def ssh_browse_files(
 @app.post("/api/backups", status_code=status.HTTP_202_ACCEPTED)
 def start_backup(
     body: BackupCreateRequest,
-    background_tasks: BackgroundTasks,
     _: str = Depends(require_user),
 ) -> dict[str, object]:
     try:
@@ -483,14 +483,23 @@ def start_backup(
     except GoogleDriveServiceError as exc:
         code = status.HTTP_503_SERVICE_UNAVAILABLE if "Could not verify access" in str(exc) else status.HTTP_400_BAD_REQUEST
         raise HTTPException(status_code=code, detail=str(exc))
-    background_tasks.add_task(
-        run_backup,
-        job.id,
-        body.backup,
-        storage_type=body.storage_type,
-        destination_folder=body.destination_folder,
-        destination_folder_id=body.destination_folder_id,
-    )
+    try:
+        enqueue_backup_job(
+            job,
+            body.backup,
+            destination_folder=body.destination_folder,
+            destination_folder_id=body.destination_folder_id,
+        )
+    except BackupQueueFull as exc:
+        discard_job(job.id)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": "5"},
+        )
+    except SSHServiceError as exc:
+        discard_job(job.id)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     audit("backup_job_queued", job_id=job.id, backup_type=job.type, storage_type=body.storage_type)
     return job.public()
 
@@ -555,12 +564,18 @@ def remove_schedule(schedule_id: str, _: str = Depends(require_user)) -> dict[st
 
 @app.get("/api/backups")
 def backups(_: str = Depends(require_user)) -> list[dict[str, object]]:
-    return list_jobs()
+    try:
+        return list_jobs()
+    except SSHServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
 
 @app.get("/api/backups/{job_id}")
 def backup_status(job_id: str, _: str = Depends(require_user)) -> dict[str, object]:
-    job = get_job(job_id)
+    try:
+        job = get_job(job_id)
+    except SSHServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if job is None:
         raise HTTPException(status_code=404, detail="Backup job not found")
     return job.public()
@@ -568,7 +583,10 @@ def backup_status(job_id: str, _: str = Depends(require_user)) -> dict[str, obje
 
 @app.get("/api/backups/{job_id}/download")
 def download_backup(job_id: str, _: str = Depends(require_user)) -> Response:
-    job = get_job(job_id)
+    try:
+        job = get_job(job_id)
+    except SSHServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if job is None:
         raise HTTPException(status_code=404, detail="Backup job not found")
     if job.status != "completed":

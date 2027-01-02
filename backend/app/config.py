@@ -66,6 +66,8 @@ SQLSERVER_TRUST_SERVER_CERTIFICATE = os.getenv("SQLSERVER_TRUST_SERVER_CERTIFICA
     "yes",
 }
 BACKUP_TIMEOUT_SECONDS = _int_env("BACKUP_TIMEOUT_SECONDS", 3600)
+BACKUP_WORKERS = _int_env("BACKUP_WORKERS", 1)
+BACKUP_QUEUE_LIMIT = _int_env("BACKUP_QUEUE_LIMIT", 20)
 SSH_PROFILES_DB = _project_path(os.getenv("SSH_PROFILES_DB", "./data/ssh_profiles.sqlite3"))
 SSH_CREDENTIALS_KEY = os.getenv("SSH_CREDENTIALS_KEY", "")
 SSH_CONNECT_TIMEOUT_SECONDS = _int_env("SSH_CONNECT_TIMEOUT_SECONDS", 10)
@@ -105,4 +107,11 @@ def validate_ssh_configuration() -> None:
         raise RuntimeError("SSH_CREDENTIALS_KEY must be a valid Fernet key") from exc
     if SSH_CONNECT_TIMEOUT_SECONDS < 1 or SSH_READ_TIMEOUT_SECONDS < 1:
         raise RuntimeError("SSH connection and read timeouts must be positive")
+
+
+def validate_backup_queue_configuration() -> None:
+    if not 1 <= BACKUP_WORKERS <= 16:
+        raise RuntimeError("BACKUP_WORKERS must be between 1 and 16")
+    if not 1 <= BACKUP_QUEUE_LIMIT <= 1000:
+        raise RuntimeError("BACKUP_QUEUE_LIMIT must be between 1 and 1000")
 

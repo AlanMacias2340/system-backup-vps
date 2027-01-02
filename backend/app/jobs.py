@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import zipfile
@@ -13,9 +14,19 @@ from . import config
 from .audit import audit
 from .database import BackupOperationError, backup_database
 from .models import DatabaseBackupRequest, SSHBackupRequest
+from .job_store import (
+    enqueue_job as enqueue_persisted_job,
+    encrypt_backup_payload,
+    get_job as get_persisted_job,
+    list_jobs as list_persisted_jobs,
+    update_job as update_persisted_job,
+)
 from .schedule_store import record_scheduled_artifact
 from .storage_service import GoogleDriveServiceError, upload_backup_to_google_drive
 from .ssh_service import SSHProfileNotFound, SSHServiceError, backup_remote_files, get_profile_public
+
+
+_log = logging.getLogger("backup_manager.jobs")
 
 
 def _now() -> str:
@@ -141,13 +152,122 @@ def create_job(
 
 def get_job(job_id: str) -> BackupJob | None:
     with _lock:
-        return _jobs.get(job_id)
+        cached = _jobs.get(job_id)
+        if cached is not None:
+            return cached
+    stored = get_persisted_job(job_id)
+    if stored is None:
+        return None
+    job = BackupJob(
+        id=str(stored["id"]),
+        source=str(stored["source"]),
+        type=str(stored["type"]),
+        status=str(stored["status"]),
+        storage_type=str(stored["storage_type"]),
+        schedule_id=stored["schedule_id"],
+        created_at=str(stored["created_at"]),
+        finished_at=stored["finished_at"],
+        size=stored["size"],
+        filename=stored["filename"],
+        error=stored["error"],
+        progress=str(stored["progress"]),
+        progress_log=stored["progress_log"],
+        output_file=_resolve_saved_output_path(stored["output_path"]),
+        drive_file_id=stored["drive_file_id"],
+    )
+    with _lock:
+        return _jobs.setdefault(job.id, job)
+
+
+def _resolve_saved_output_path(value: str | None) -> Path | None:
+    if not value or "\\" in value or "\x00" in value:
+        return None
+    relative = PurePosixPath(value)
+    if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
+        return None
+    output_dir = config.BACKUP_OUTPUT_DIR.resolve()
+    candidate = output_dir.joinpath(*relative.parts).resolve()
+    try:
+        candidate.relative_to(output_dir)
+    except ValueError:
+        return None
+    return candidate
+
+
+def _persist_job(job: BackupJob, *, clear_payload: bool = False) -> None:
+    output_path: str | None = None
+    if job.output_file is not None:
+        try:
+            output_path = job.output_file.resolve().relative_to(config.BACKUP_OUTPUT_DIR.resolve()).as_posix()
+        except ValueError:
+            output_path = None
+    try:
+        update_persisted_job(job.public(), drive_file_id=job.drive_file_id, output_path=output_path, clear_payload=clear_payload)
+    except SSHServiceError:
+        _log.exception("Could not persist backup job state for job_id=%s", job.id)
+
+
+def enqueue_backup_job(
+    job: BackupJob,
+    request: DatabaseBackupRequest | SSHBackupRequest,
+    *,
+    destination_folder: str | None,
+    destination_folder_id: str | None,
+) -> None:
+    payload_ciphertext = encrypt_backup_payload(request)
+    enqueue_persisted_job(
+        job.public(),
+        payload_ciphertext,
+        queue_limit=config.BACKUP_QUEUE_LIMIT,
+        destination_folder=destination_folder,
+        destination_folder_id=destination_folder_id,
+    )
+
+
+def discard_job(job_id: str) -> None:
+    with _lock:
+        _jobs.pop(job_id, None)
+
+
+def fail_job(job_id: str, message: str) -> None:
+    job = get_job(job_id)
+    if job is None:
+        return
+    _update_progress(job, "Backup failed")
+    with _lock:
+        job.status = "failed"
+        job.error = message
+        job.finished_at = _now()
+    _persist_job(job, clear_payload=True)
+
+
+def mark_job_expired(job_id: str) -> None:
+    job = get_job(job_id)
+    if job is None:
+        return
+    with _lock:
+        job.status = "expired"
+        job.error = "Removed by the scheduled backup retention policy."
+    _persist_job(job, clear_payload=True)
 
 
 def list_jobs() -> list[dict[str, Any]]:
-    with _lock:
-        recent = sorted(_jobs.values(), key=lambda job: job.created_at, reverse=True)
-        return [job.public() for job in recent[:100]]
+    public_fields = (
+        "id",
+        "source",
+        "type",
+        "status",
+        "storage_type",
+        "schedule_id",
+        "created_at",
+        "finished_at",
+        "size",
+        "filename",
+        "error",
+        "progress",
+        "progress_log",
+    )
+    return [{field: job.get(field) for field in public_fields} for job in list_persisted_jobs(100)]
 
 
 def _update_progress(job: BackupJob, message: str) -> None:
@@ -155,6 +275,7 @@ def _update_progress(job: BackupJob, message: str) -> None:
     with _lock:
         job.progress = message
         job.progress_log = [*job.progress_log[-7:], entry]
+    _persist_job(job)
     audit("backup_progress", job_id=job.id, stage=message)
 
 
@@ -175,6 +296,7 @@ def run_backup(
         return
     with _lock:
         job.status = "running"
+    _persist_job(job)
     audit("backup_started", job_id=job.id, backup_type=job.type, schedule_id=schedule_id or "manual")
     _update_progress(job, "Preparing backup")
 
@@ -231,6 +353,7 @@ def run_backup(
             job.output_file = None
             artifact_reference = job.drive_file_id
             artifact_size = int(uploaded["size"])
+            _persist_job(job)
             _remove_partial(output_file)
         if schedule_id is not None:
             _update_progress(job, "Applying scheduled retention")
@@ -250,17 +373,14 @@ def run_backup(
                 # temporarily unavailable; pruning must never discard the new copy.
                 audit("scheduled_artifact_index_failed", schedule_id=schedule_id, job_id=job.id)
             else:
-                with _lock:
-                    for old_job_id in pruned_job_ids:
-                        old_job = _jobs.get(old_job_id)
-                        if old_job is not None:
-                            old_job.status = "expired"
-                            old_job.error = "Removed by the scheduled backup retention policy."
+                for old_job_id in pruned_job_ids:
+                    mark_job_expired(old_job_id)
         _update_progress(job, "Backup complete")
         with _lock:
             job.status = "completed"
             job.size = artifact_size
             job.finished_at = _now()
+        _persist_job(job, clear_payload=True)
         audit("backup_completed", job_id=job.id, backup_type=job.type, size=job.size or 0)
     except BackupOperationError as exc:
         _remove_partial(output_file or job.output_file)
@@ -270,6 +390,7 @@ def run_backup(
             job.status = "failed"
             job.error = str(exc)
             job.finished_at = _now()
+        _persist_job(job, clear_payload=True)
         audit("backup_failed", job_id=job.id, backup_type=job.type)
     except GoogleDriveServiceError as exc:
         _remove_partial(output_file or job.output_file)
@@ -279,6 +400,7 @@ def run_backup(
             job.status = "failed"
             job.error = str(exc)
             job.finished_at = _now()
+        _persist_job(job, clear_payload=True)
         audit("backup_failed", job_id=job.id, backup_type=job.type)
     except SSHServiceError as exc:
         _remove_partial(output_file or job.output_file)
@@ -288,6 +410,7 @@ def run_backup(
             job.status = "failed"
             job.error = str(exc)
             job.finished_at = _now()
+        _persist_job(job, clear_payload=True)
         audit("backup_failed", job_id=job.id, backup_type=job.type)
     except Exception:
         _remove_partial(output_file or job.output_file)
@@ -297,5 +420,6 @@ def run_backup(
             job.status = "failed"
             job.error = "Backup failed. Check server configuration, file permissions, or database connectivity."
             job.finished_at = _now()
+        _persist_job(job, clear_payload=True)
         audit("backup_failed", job_id=job.id, backup_type=job.type)
 

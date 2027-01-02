@@ -32,7 +32,7 @@ The API refuses to enable authentication with an unchanged sample credential: th
 - `GET /api/storage/google-drive/callback` — receives Google's OAuth response and stores the encrypted refresh token.
 - `DELETE /api/storage/google-drive` — removes the saved Google Drive authorization.
 - `POST /api/backups` — queues a full-database or selected-table database backup, or an SSH file backup, and returns a job.
-- `GET /api/backups` — lists the most recent in-memory jobs.
+- `GET /api/backups` — lists the most recent persisted backup jobs.
 - `GET /api/backups/{id}` — returns the current state and recent progress messages for one job.
 - `GET /api/backups/{id}/download` — downloads a completed ZIP archive.
 - `POST /api/schedules` and `GET /api/schedules` — save and list encrypted hourly or daily backup configurations, including local or Google Drive storage and its destination folder.
@@ -42,7 +42,7 @@ Login tokens are signed JWTs with an expiration set by `ACCESS_TOKEN_MINUTES` (3
 
 Backup progress is logged as `backup_progress` audit events with a job ID and stage. The authenticated job-status response includes the latest progress message and a short recent progress log for the creation screen.
 
-Jobs and status are held in memory for this starter. Restarting the API clears the job list. Local backup artifacts stay in `BACKUP_OUTPUT_DIR` until an operator removes them. Each backup job enforces mode `0700` on that directory so other local users cannot traverse the stored artifacts; deploy it on a filesystem with appropriate owner and access controls. Scheduled Google Drive artifacts are stored in the selected Drive folder.
+Manual and scheduled jobs share one persistent FIFO queue in the encrypted profile database. `BACKUP_WORKERS` controls how many jobs can run at once (default `1`, allowed `1`–`16`); `BACKUP_QUEUE_LIMIT` controls how many jobs may wait (default `20`, allowed `1`–`1000`). FIFO controls claim/start order; with multiple workers, completion order can differ. Queued request data is encrypted with `SSH_CREDENTIALS_KEY` and cleared after the job reaches a terminal state. Queued jobs remain queued across an API restart; jobs that were running during a restart are recorded as failed so a partial backup is not silently repeated. Run a single API process against this database. Local backup artifacts stay in `BACKUP_OUTPUT_DIR` until an operator removes them. Each backup job enforces mode `0700` on that directory so other local users cannot traverse the stored artifacts; deploy it on a filesystem with appropriate owner and access controls. Scheduled Google Drive artifacts are stored in the selected Drive folder.
 
 ## Backup formats
 
