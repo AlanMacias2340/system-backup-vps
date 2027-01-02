@@ -246,27 +246,35 @@ export function NewBackupPage() {
 
           <section className="setup-card final-card">
             <div className="setup-step-row"><span className="step-number">03</span><div><h2>Review and start</h2><p>Review your selection before creating this backup job.</p></div></div>
-            <div className="review-summary"><span className={`review-icon${mode === 'database' ? ' review-icon-db' : ' review-icon-ssh'}`}>{mode === 'database' ? <Database size={18} /> : <Server size={18} />}</span><div className="review-copy"><strong>{mode === 'database' ? (connection.database || 'Database backup') : (sshSelection?.connectionName || 'SSH backup')}</strong><small>{mode === 'database' ? `${engineLabel(connection.engine)}${connection.host ? ` · ${connection.host}` : ''}` : (sshSelection?.paths.slice(0, 2).join(', ') || 'Choose a saved connection and select remote paths')}</small></div><span className="review-count">{mode === 'database' ? `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}` : `${sshSelection?.paths.length ?? 0} ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`}</span></div>
+            <div className="review-config-stack">
+              <section className="review-config-section" aria-labelledby="review-backup-heading">
+                <div className="review-config-section-heading"><span>01</span><div><strong id="review-backup-heading">Backup contents</strong><small>Confirm the source and selected items.</small></div></div>
+                <div className="review-summary"><span className={`review-icon${mode === 'database' ? ' review-icon-db' : ' review-icon-ssh'}`}>{mode === 'database' ? <Database size={18} /> : <Server size={18} />}</span><div className="review-copy"><strong>{mode === 'database' ? (connection.database || 'Database backup') : (sshSelection?.connectionName || 'SSH backup')}</strong><small>{mode === 'database' ? `${engineLabel(connection.engine)}${connection.host ? ` · ${connection.host}` : ''}` : (sshSelection?.paths.slice(0, 2).join(', ') || 'Choose a saved connection and remote paths')}</small></div><span className="review-count">{mode === 'database' ? `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}` : `${sshSelection?.paths.length ?? 0} ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`}</span></div>
+              </section>
+              <section className="review-config-section review-destination-section" aria-labelledby="review-destination-heading">
+                <div className="review-config-section-heading"><span>02</span><div><strong id="review-destination-heading">Storage destination</strong><small>Choose where the finished backup should be saved.</small></div></div>
+                <div className="review-destination-fields">
+                  <div className="form-field review-storage-type-field">
+                    <label className="field-label" htmlFor="manual-backup-storage">Save this backup to</label>
+                    <select id="manual-backup-storage" value={manualStorageType} onChange={(event) => { const selected = event.target.value as BackupStorageType; setManualStorageType(selected); if (selected === 'local') setManualDestinationFolderId(null) }} disabled={backupMutation.isPending}>
+                      <option value="local">Local storage and download</option>
+                      <option value="google_drive" disabled={!googleDriveStatusQuery.data?.connected}>Google Drive and download{googleDriveStatusQuery.data?.connected ? '' : ' — connect first'}</option>
+                    </select>
+                    <small className="field-help">{manualStorageType === 'google_drive' ? 'The backup is saved in this Drive folder and downloaded to your browser when complete.' : 'The backup is saved on the server and downloaded to your browser when complete.'}</small>
+                    {!googleDriveStatusQuery.data?.connected && <button className="text-button" type="button" onClick={() => navigate('/app/storage')}>Open Storage to connect Google Drive</button>}
+                  </div>
+                  {manualStorageType === 'google_drive' && googleDriveStatusQuery.data?.connected && (
+                    <div className="form-field review-folder-field">
+                      <label className="field-label" htmlFor="manual-backup-folder">Google Drive folder</label>
+                      <GoogleDriveFolderPicker id="manual-backup-folder" token={token!} value={manualDestinationFolder} folderId={manualDestinationFolderId} onChange={(value, folderId) => { setManualDestinationFolder(value); setManualDestinationFolderId(folderId ?? null) }} disabled={backupMutation.isPending} />
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
             {backupMutation.isError && <Notice>{backupMutation.error.message}</Notice>}
             {backupMutation.isPending && <div className="backup-progress" aria-live="polite"><div className="backup-progress-current" role="status"><Loader2 size={15} className="spin" /><span>{backupProgress || 'Processing backup…'}</span></div>{backupProgressLog.length > 0 && <ol className="backup-progress-log" aria-label="Recent backup activity">{backupProgressLog.slice(-5).map((entry, index) => <li key={`${entry.at}-${index}`}><time>{new Date(entry.at).toLocaleTimeString()}</time><span>{entry.message}</span></li>)}</ol>}</div>}
-            <div className="form-grid review-storage-grid">
-              <div className="form-field">
-                <label className="field-label" htmlFor="manual-backup-storage">Save this backup to</label>
-                <select id="manual-backup-storage" value={manualStorageType} onChange={(event) => { const selected = event.target.value as BackupStorageType; setManualStorageType(selected); if (selected === 'local') setManualDestinationFolderId(null) }} disabled={backupMutation.isPending}>
-                  <option value="local">Local storage and download</option>
-                  <option value="google_drive" disabled={!googleDriveStatusQuery.data?.connected}>Google Drive and download{googleDriveStatusQuery.data?.connected ? '' : ' — connect first'}</option>
-                </select>
-                <small className="field-help">{manualStorageType === 'google_drive' ? 'The backup is saved in this Drive folder and downloaded to your browser when complete.' : 'The backup is saved on the server and downloaded to your browser when complete.'}</small>
-                {!googleDriveStatusQuery.data?.connected && <button className="text-button" type="button" onClick={() => navigate('/app/storage')}>Open Storage to connect Google Drive</button>}
-              </div>
-              {manualStorageType === 'google_drive' && googleDriveStatusQuery.data?.connected && (
-                <div className="form-field">
-                  <label className="field-label" htmlFor="manual-backup-folder">Google Drive folder</label>
-                  <GoogleDriveFolderPicker id="manual-backup-folder" token={token!} value={manualDestinationFolder} folderId={manualDestinationFolderId} onChange={(value, folderId) => { setManualDestinationFolder(value); setManualDestinationFolderId(folderId ?? null) }} disabled={backupMutation.isPending} />
-                </div>
-              )}
-            </div>
-            <div className="create-row"><div className="create-assurance"><ShieldCheck size={15} /><span>{manualStorageType === 'google_drive' ? `Backup will be uploaded to Google Drive${manualDestinationFolder ? ` / ${manualDestinationFolder}` : ''} and downloaded when ready.` : 'Backups are compressed on the server and downloaded when ready.'}</span></div><button className="button button-primary backup-action-button" onClick={() => backupMutation.mutate()} disabled={!canStartBackup || backupMutation.isPending}>{backupMutation.isPending ? <><Loader2 size={16} className="spin" /><span className="backup-button-label">{backupProgress || 'Processing…'}</span></> : <>Start backup <ArrowRight size={16} /></>}</button></div>
+            <div className="create-row review-start-row"><div className="create-assurance"><ShieldCheck size={15} /><span>{manualStorageType === 'google_drive' ? `Backup will be uploaded to Google Drive${manualDestinationFolder ? ` / ${manualDestinationFolder}` : ''} and downloaded when ready.` : 'Backups are compressed on the server and downloaded when ready.'}</span></div><button className="button button-primary backup-action-button" onClick={() => backupMutation.mutate()} disabled={!canStartBackup || backupMutation.isPending}>{backupMutation.isPending ? <><Loader2 size={16} className="spin" /><span className="backup-button-label">{backupProgress || 'Processing…'}</span></> : <>Start backup <ArrowRight size={16} /></>}</button></div>
           </section>
 
           <section className="setup-card schedule-config-card">

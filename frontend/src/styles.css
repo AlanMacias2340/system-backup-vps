@@ -939,6 +939,19 @@ html[data-theme="dark"] .input-hint, html[data-theme="dark"] .password-note, htm
 html[data-theme="dark"] .reveal-button:hover { color: #a4e0bd; }
 
 .review-storage-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; margin-top: 15px; }
+.review-config-stack { display: grid; gap: 15px; margin-top: 17px; }
+.review-config-section { display: grid; min-width: 0; gap: 11px; }
+.review-destination-section { padding-top: 15px; border-top: 1px solid #e8eee9; }
+.review-config-section-heading { display: flex; align-items: center; gap: 9px; }
+.review-config-section-heading > span { display: grid; width: 25px; height: 25px; flex: 0 0 auto; place-items: center; color: #438269; border: 1px solid #d5e7db; border-radius: 8px; background: #f0f7f1; font: 10px var(--mono); }
+.review-config-section-heading > div { display: grid; gap: 2px; }
+.review-config-section-heading strong { color: #39574b; font: 700 11px var(--display); }
+.review-config-section-heading small { color: #899a91; font-size: 9px; line-height: 1.4; }
+.review-summary { margin-top: 0; }
+.review-destination-fields { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); align-items: start; gap: 12px; }
+.review-storage-type-field, .review-folder-field { min-width: 0; }
+.review-storage-type-field { max-width: 390px; }
+.review-start-row { padding-top: 14px; border-top: 1px solid #e8eee9; }
 .schedule-folder-field .input-with-icon input { padding-left: 36px; }
 .field-help { display: block; margin-top: 6px; color: #899a93; font-size: 10px; line-height: 1.45; }
 .drive-folder-picker { display: grid; gap: 7px; }
@@ -980,6 +993,8 @@ html[data-theme="dark"] .reveal-button:hover { color: #a4e0bd; }
 @media (max-width: 560px) {
   .drive-folder-picker-actions { flex: 1 1 100%; }
   .drive-folder-picker-actions .button { flex: 1 1 130px; }
+  .review-destination-fields { grid-template-columns: minmax(0, 1fr); }
+  .review-storage-type-field { max-width: none; }
 }
 .schedule-folder { overflow-wrap: anywhere; }
 html[data-theme="dark"] .field-help { color: #9aaba3; }
@@ -987,6 +1002,10 @@ html[data-theme="dark"] .schedule-destination-section { border-color: #303d37; }
 html[data-theme="dark"] .schedule-config-section-heading > span { color: #a4d8b8; border-color: #345442; background: #22362b; }
 html[data-theme="dark"] .schedule-config-section-heading strong { color: #d3e2d7; }
 html[data-theme="dark"] .schedule-config-section-heading small { color: #9aaba1; }
+html[data-theme="dark"] .review-destination-section, html[data-theme="dark"] .review-start-row { border-color: #303d37; }
+html[data-theme="dark"] .review-config-section-heading > span { color: #a4d8b8; border-color: #345442; background: #22362b; }
+html[data-theme="dark"] .review-config-section-heading strong { color: #d3e2d7; }
+html[data-theme="dark"] .review-config-section-heading small { color: #9aaba1; }
 html[data-theme="dark"] .drive-folder-browser { color: #b6c8bc; border-color: #39483e; background: #1c2721; }
 html[data-theme="dark"] .drive-folder-browser-heading strong { color: #d3e2d7; }
 html[data-theme="dark"] .drive-folder-browser-heading small, html[data-theme="dark"] .drive-folder-scope-note, html[data-theme="dark"] .drive-folder-browser-message { color: #9aaba1; }
