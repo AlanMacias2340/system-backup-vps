@@ -31,7 +31,7 @@ The API refuses to enable authentication with an unchanged sample credential: th
 - `POST /api/storage/google-drive/authorize` — starts a Google OAuth authorization flow for the authenticated operator.
 - `GET /api/storage/google-drive/callback` — receives Google's OAuth response and stores the encrypted refresh token.
 - `DELETE /api/storage/google-drive` — removes the saved Google Drive authorization.
-- `POST /api/backups` — queues a selected-table database backup or an SSH file backup and returns a job.
+- `POST /api/backups` — queues a full-database or selected-table database backup, or an SSH file backup, and returns a job.
 - `GET /api/backups` — lists the most recent in-memory jobs.
 - `GET /api/backups/{id}` — returns the current state and recent progress messages for one job.
 - `GET /api/backups/{id}/download` — downloads a completed ZIP archive.
@@ -49,7 +49,8 @@ Jobs and status are held in memory for this starter. Restarting the API clears t
 - Every downloadable backup is a ZIP archive. SSH backups include only the selected file or folder and its contents; selected files appear at the archive root, and selected folders retain their own name without their remote parent path. The SSH account controls which remote paths are accessible; symlinks are skipped. Use a restricted SFTP account or server-side chroot when remote access needs to be limited.
 - PostgreSQL backups use `pg_dump` in custom format (`.dump`) inside the ZIP and require the `pg_dump` executable on the API host. Set `PG_DUMP_BIN` to a custom path if needed.
 - MySQL backups use `mysqldump` (`.sql`) inside the ZIP and require that executable. Set `MYSQLDUMP_BIN` to a custom path if needed.
-- SQL Server backups are selected-table data exports in JSON Lines files inside a ZIP. Each file includes column names and each row as JSON. This is not a full schema, index, constraint, or database backup. `pyodbc` and a compatible Microsoft ODBC driver must be installed on the API host. The export can be large; it streams rows in batches.
+- PostgreSQL and MySQL full-database mode include the whole database (or the requested PostgreSQL schema) in the native dump. Selected-table mode includes only the chosen tables.
+- SQL Server backups export selected tables, or every discovered base table in full-database mode, as JSON Lines files inside a ZIP. Each file includes column names and each row as JSON. SQL Server output does not include schema, indexes, or constraints and is not a native `.bak` file. `pyodbc` and a compatible Microsoft ODBC driver must be installed on the API host. The export can be large; it streams rows in batches.
 - Scheduled backups retain successful artifacts within the configured time window: 1–12 hours for hourly schedules and 1–7 days for daily schedules. Older artifacts are deleted only after a new scheduled backup completes; manual backups are not subject to schedule retention.
 - Local schedule destinations are relative folders inside `BACKUP_OUTPUT_DIR`; Google Drive destinations are relative folder paths created in the connected Drive account. Absolute paths and parent-directory traversal are rejected.
 

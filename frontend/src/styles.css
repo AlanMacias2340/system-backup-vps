@@ -373,6 +373,20 @@ a.nav-link { cursor: pointer; }
 .database-profile-save-copy { display: grid; gap: 4px; align-self: center; }
 .database-profile-save-copy strong { color: #405b50; font: 700 11px var(--display); }
 .database-profile-save-copy small { color: #82938a; font-size: 9px; line-height: 1.45; }
+.database-backup-scope { display: grid; gap: 9px; margin-top: 16px; }
+.database-backup-scope-heading { display: grid; gap: 3px; }
+.database-backup-scope-heading strong { color: #405950; font: 700 11px var(--display); }
+.database-backup-scope-heading small { color: #899a91; font-size: 9px; line-height: 1.45; }
+.database-scope-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.database-scope-option { display: flex; min-width: 0; align-items: flex-start; gap: 9px; padding: 11px; color: #5e7268; border: 1px solid #e1e9e3; border-radius: 8px; background: #fbfcfb; text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease; }
+.database-scope-option:hover { border-color: #b7d4c3; background: #f7faf7; }
+.database-scope-option-selected { border-color: #9dc8ac; background: #f0f7f1; }
+.database-scope-icon { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; color: #4b896c; border: 1px solid #d6e8da; border-radius: 8px; background: #eaf4ec; }
+.database-scope-copy { display: grid; min-width: 0; gap: 4px; flex: 1; }
+.database-scope-copy strong { color: #3e5b4b; font: 700 10px var(--display); }
+.database-scope-copy small { color: #83948a; font-size: 9px; line-height: 1.45; }
+.database-scope-check { display: grid; width: 18px; height: 18px; flex: 0 0 auto; place-items: center; color: white; border: 1px solid #cbd9ce; border-radius: 50%; background: white; }
+.database-scope-option-selected .database-scope-check { border-color: #4c9870; background: #4c9870; }
 .table-picker { margin-top: 17px; overflow: hidden; border: 1px solid #e2eae5; border-radius: 8px; }
 .table-picker-heading { display: flex; min-height: 59px; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 13px; border-bottom: 1px solid #e9efeb; background: #fafcfb; }
 .table-picker-heading h3 { display: flex; align-items: center; gap: 7px; margin: 5px 0 0; color: #38504c; font: 700 12px var(--display); }
@@ -601,6 +615,7 @@ a.nav-link { cursor: pointer; }
   .database-profile-save-form { grid-template-columns: minmax(0, 1fr); }
   .database-profile-save-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .database-profile-save-actions .button { justify-content: center; }
+  .database-scope-options { grid-template-columns: minmax(0, 1fr); }
   .engine-chips { gap: 4px; }
   .engine-chips > span { padding: 5px; font-size: 8px; }
   .form-grid { grid-template-columns: 1fr; gap: 10px; }
@@ -864,6 +879,16 @@ html[data-theme="dark"] .database-brand-row { border-color: #303c36; }
 html[data-theme="dark"] .database-profile-toolbar, html[data-theme="dark"] .database-profile-save-form { border-color: #303d37; background: #1c2622; }
 html[data-theme="dark"] .database-profile-save-copy strong { color: #d3e2d7; }
 html[data-theme="dark"] .database-profile-save-copy small { color: #9aaba1; }
+html[data-theme="dark"] .database-backup-scope-heading strong { color: #d3e2d7; }
+html[data-theme="dark"] .database-backup-scope-heading small { color: #9aaba1; }
+html[data-theme="dark"] .database-scope-option { color: #a7b8ae; border-color: #344139; background: #202a26; }
+html[data-theme="dark"] .database-scope-option:hover { border-color: #4c7558; background: #25332a; }
+html[data-theme="dark"] .database-scope-option-selected { border-color: #4b7e5a; background: #24352a; }
+html[data-theme="dark"] .database-scope-icon { color: #a1d4b0; border-color: #365442; background: #263a2d; }
+html[data-theme="dark"] .database-scope-copy strong { color: #d3e2d7; }
+html[data-theme="dark"] .database-scope-copy small { color: #9aaba1; }
+html[data-theme="dark"] .database-scope-check { color: #1a2a20; border-color: #44554a; background: #1a231d; }
+html[data-theme="dark"] .database-scope-option-selected .database-scope-check { color: #fff; border-color: #5ca177; background: #5ca177; }
 html[data-theme="dark"] .engine-chips > span { color: #a2b1aa; border-color: #35413b; background: #202a26; }
 html[data-theme="dark"] .engine-chips > span.engine-active { color: #9fe0bb; border-color: #3e6951; background: #24382b; }
 html[data-theme="dark"] .table-picker { border-color: #303d37; }

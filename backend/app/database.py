@@ -180,6 +180,8 @@ def _postgres_backup(request: DatabaseBackupRequest, output_file: Path) -> None:
         f"--dbname={request.database}",
         f"--file={output_file}",
     ]
+    if not tables and request.database_schema:
+        args.append(f"--schema={_cli_identifier(request.database_schema)}")
     for table in tables:
         schema_name = _cli_identifier(table.database_schema or request.database_schema or "public")
         table_name = _cli_identifier(table.name)
@@ -194,6 +196,8 @@ def _postgres_backup(request: DatabaseBackupRequest, output_file: Path) -> None:
 def _mysql_backup(request: DatabaseBackupRequest, output_file: Path) -> None:
     port = request.port or default_port(request.engine)
     tables = _table_selection(request)
+    if request.database_schema and request.database_schema != request.database:
+        raise BackupOperationError("For MySQL, the schema must match the selected database.")
     for table in tables:
         if table.database_schema and table.database_schema != request.database:
             raise BackupOperationError("For MySQL, the schema must match the selected database.")
@@ -255,6 +259,11 @@ def _json_value(value: Any) -> Any:
 
 def _sqlserver_backup(request: DatabaseBackupRequest, output_file: Path) -> None:
     tables = _table_selection(request)
+    if not tables:
+        tables = [
+            TableSelection(name=table["name"], schema=table["schema"])
+            for table in list_tables(request)
+        ]
     conn = _connect_sqlserver(request)
     try:
         with zipfile.ZipFile(output_file, "w", compression=zipfile.ZIP_DEFLATED) as archive:

@@ -64,6 +64,7 @@ export function NewBackupPage() {
   const [searchParams] = useSearchParams()
   const [mode, setMode] = useState<SourceMode>(searchParams.get('type') === 'database' ? 'database' : 'ssh')
   const [connection, setConnection] = useState<DatabaseConnection>({ engine: 'postgres', host: '', port: 5432, database: '', username: '', password: '', schema: '' })
+  const [databaseBackupScope, setDatabaseBackupScope] = useState<'all' | 'selected'>('all')
   const [selectedDatabaseProfileId, setSelectedDatabaseProfileId] = useState('')
   const [databaseProfileName, setDatabaseProfileName] = useState('')
   const [showDatabaseProfileForm, setShowDatabaseProfileForm] = useState(false)
@@ -98,7 +99,7 @@ export function NewBackupPage() {
 
   function selectedBackup(): BackupPayload {
     if (mode === 'database') {
-      return { ...connection, kind: 'database', tables: selectedTables.map(({ name, schema }) => schema ? { name, schema } : { name }) }
+      return { ...connection, kind: 'database', tables: databaseBackupScope === 'all' ? [] : selectedTables.map(({ name, schema }) => schema ? { name, schema } : { name }) }
     }
     if (!sshSelection) throw new Error('Choose an SSH connection and remote paths first.')
     return { kind: 'ssh', connection_id: sshSelection.connectionId, paths: sshSelection.paths }
@@ -106,7 +107,10 @@ export function NewBackupPage() {
 
   const tablesMutation = useMutation({
     mutationFn: () => getTables(token!, connection),
-    onSuccess: () => setSelectedTables([]),
+    onSuccess: () => {
+      setSelectedTables([])
+      setDatabaseBackupScope('all')
+    },
   })
   const loadDatabaseConnectionMutation = useMutation({
     mutationFn: (profileId: string) => loadDatabaseConnection(token!, profileId),
@@ -124,6 +128,7 @@ export function NewBackupPage() {
       setDatabaseProfileName(profile.name)
       setShowDatabaseProfileForm(false)
       setSelectedTables([])
+      setDatabaseBackupScope('all')
       tablesMutation.reset()
     },
     onError: () => setSelectedDatabaseProfileId(''),
@@ -254,10 +259,6 @@ export function NewBackupPage() {
     setSelectedTables(selectedTables.length === tables.length ? [] : tables.map(({ name, schema }) => ({ name, schema })))
   }
 
-  const canCreate = mode === 'database' ? selectedTables.length > 0 : Boolean(sshSelection?.connectionId && sshSelection.paths.length > 0)
-  const canStartBackup = canCreate
-    && (manualStorageType === 'local'
-      || (googleDriveStatusQuery.data?.connected === true && Boolean(manualDestinationFolderId || manualDestinationFolder.trim())))
   const canSaveDatabaseProfile = Boolean(
     connection.host.trim()
       && connection.database.trim()
@@ -267,6 +268,15 @@ export function NewBackupPage() {
       && connection.port >= 1
       && connection.port <= 65535,
   )
+  const canCreate = mode === 'database'
+    ? databaseBackupScope === 'all' ? canSaveDatabaseProfile : Boolean(tablesMutation.data) && selectedTables.length > 0
+    : Boolean(sshSelection?.connectionId && sshSelection.paths.length > 0)
+  const canStartBackup = canCreate
+    && (manualStorageType === 'local'
+      || (googleDriveStatusQuery.data?.connected === true && Boolean(manualDestinationFolderId || manualDestinationFolder.trim())))
+  const databaseBackupSummary = databaseBackupScope === 'all'
+    ? tablesMutation.data ? `${tablesMutation.data.tables.length} tables · full database` : 'Full database'
+    : `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}`
   const retentionValue = Number(retentionPeriod)
   const retentionMax = scheduleFrequency === 'hourly' ? 12 : 7
   const retentionUnit = scheduleFrequency === 'hourly' ? 'hours' : 'days'
@@ -306,7 +316,7 @@ export function NewBackupPage() {
             <SSHSourcePanel token={token!} onSelectionChange={updateSshSelection} />
           ) : (
             <section className="setup-card selection-card database-card">
-              <div className="setup-step-row"><span className="step-number">02</span><div><h2>Connect a database</h2><p>Enter its address and credentials to discover tables.</p></div></div>
+              <div className="setup-step-row"><span className="step-number">02</span><div><h2>Connect a database</h2><p>Enter connection details to back up the full database or choose specific tables.</p></div></div>
               <div className="database-brand-row"><div className="engine-chips"><span className={connection.engine === 'postgres' ? 'engine-active' : ''}><DatabaseBackup size={14} /> PostgreSQL</span><span className={connection.engine === 'mysql' ? 'engine-active' : ''}><Database size={14} /> MySQL</span><span className={connection.engine === 'sqlserver' ? 'engine-active' : ''}><Table2 size={14} /> SQL Server</span></div><span className="connection-secure"><LockKeyhole size={12} /> Credentials are sent to your API over its configured connection.</span></div>
               <div className="database-profile-toolbar">
                 <div className="form-field database-profile-select-field">
@@ -353,16 +363,31 @@ export function NewBackupPage() {
               </form>}
               {saveDatabaseConnectionMutation.isError && <Notice>{saveDatabaseConnectionMutation.error.message}</Notice>}
 
-              {tablesMutation.data && <div className="table-picker">
-                <div className="table-picker-heading"><div><div className="eyebrow">{engineLabel(connection.engine)} <span className="eyebrow-divider">/</span> {connection.database}</div><h3>Choose tables <span className="count-chip">{tablesMutation.data.tables.length}</span></h3></div>{tablesMutation.data.tables.length > 0 && <button className="text-button" onClick={selectAllTables}>{selectedTables.length === tablesMutation.data.tables.length ? 'Clear selection' : 'Select all'}</button>}</div>
-                {tablesMutation.data.tables.length === 0 ? <div className="browser-empty">No tables were found for this connection.</div> : <div className="table-list">{tablesMutation.data.tables.map((table) => {
-                  const key = tableId(table)
-                  const checked = selectedTables.some((item) => tableId(item) === key)
-                  return <label key={key} className={`table-option${checked ? ' table-option-selected' : ''}`}><input type="checkbox" checked={checked} onChange={() => toggleTable(table)} /><span className="table-check"><Check size={12} /></span><span className="table-db-icon"><Table2 size={15} /></span><span className="table-copy"><strong>{table.name}</strong><small>{table.schema || connection.schema || 'default schema'}</small></span><span className="table-tag">TABLE</span></label>
-                })}</div>}
-                <div className="browser-footer"><span>{tablesMutation.data.tables.length} tables found</span><span>{selectedTables.length} selected</span></div>
+              {tablesMutation.data && <div className="database-backup-scope">
+                <div className="database-backup-scope-heading"><strong>Backup scope</strong><small>Back up the full database or choose specific tables.</small></div>
+                <div className="database-scope-options" role="group" aria-label="Database backup scope">
+                  <button className={`database-scope-option${databaseBackupScope === 'all' ? ' database-scope-option-selected' : ''}`} type="button" aria-pressed={databaseBackupScope === 'all'} onClick={() => setDatabaseBackupScope('all')}>
+                    <span className="database-scope-icon"><DatabaseBackup size={17} /></span>
+                    <span className="database-scope-copy"><strong>Full database</strong><small>PostgreSQL and MySQL use native full-database dumps. SQL Server exports data from all {tablesMutation.data.tables.length} discovered base tables.</small></span>
+                    <span className="database-scope-check">{databaseBackupScope === 'all' && <Check size={13} />}</span>
+                  </button>
+                  <button className={`database-scope-option${databaseBackupScope === 'selected' ? ' database-scope-option-selected' : ''}`} type="button" aria-pressed={databaseBackupScope === 'selected'} onClick={() => setDatabaseBackupScope('selected')}>
+                    <span className="database-scope-icon"><Table2 size={17} /></span>
+                    <span className="database-scope-copy"><strong>Selected tables</strong><small>Choose only the tables you need from the list below.</small></span>
+                    <span className="database-scope-check">{databaseBackupScope === 'selected' && <Check size={13} />}</span>
+                  </button>
+                </div>
               </div>}
-              {!tablesMutation.data && <div className="database-placeholder"><span><Table2 size={20} /></span><div><strong>Your tables will appear here</strong><small>Connect to the database to browse its tables and choose what to include.</small></div></div>}
+              {tablesMutation.data && <div className="table-picker">
+                <div className="table-picker-heading"><div><div className="eyebrow">{engineLabel(connection.engine)} <span className="eyebrow-divider">/</span> {connection.database}</div><h3>Database tables <span className="count-chip">{tablesMutation.data.tables.length}</span></h3></div>{databaseBackupScope === 'selected' && tablesMutation.data.tables.length > 0 && <button className="text-button" type="button" onClick={selectAllTables}>{selectedTables.length === tablesMutation.data.tables.length ? 'Clear selection' : 'Select all'}</button>}</div>
+                {tablesMutation.data.tables.length === 0 ? <div className="browser-empty">No base tables were found for this connection.</div> : <div className="table-list">{tablesMutation.data.tables.map((table) => {
+                  const key = tableId(table)
+                  const checked = databaseBackupScope === 'all' || selectedTables.some((item) => tableId(item) === key)
+                  return <label key={key} className={`table-option${checked ? ' table-option-selected' : ''}`}><input type="checkbox" checked={checked} disabled={databaseBackupScope === 'all'} onChange={() => toggleTable(table)} /><span className="table-check"><Check size={12} /></span><span className="table-db-icon"><Table2 size={15} /></span><span className="table-copy"><strong>{table.name}</strong><small>{table.schema || connection.schema || 'default schema'}</small></span><span className="table-tag">TABLE</span></label>
+                })}</div>}
+                <div className="browser-footer"><span>{tablesMutation.data.tables.length} tables found</span><span>{databaseBackupScope === 'all' ? 'All tables included' : `${selectedTables.length} selected`}</span></div>
+              </div>}
+              {!tablesMutation.data && <div className="database-placeholder"><span><DatabaseBackup size={20} /></span><div><strong>Full database backup is selected</strong><small>Complete the connection and start the backup directly, or click Find tables to choose specific tables.</small></div></div>}
             </section>
           )}
 
@@ -371,7 +396,7 @@ export function NewBackupPage() {
             <div className="review-config-stack">
               <section className="review-config-section" aria-labelledby="review-backup-heading">
                 <div className="review-config-section-heading"><span>01</span><div><strong id="review-backup-heading">Backup contents</strong><small>Confirm the source and selected items.</small></div></div>
-                <div className="review-summary"><span className={`review-icon${mode === 'database' ? ' review-icon-db' : ' review-icon-ssh'}`}>{mode === 'database' ? <Database size={18} /> : <Server size={18} />}</span><div className="review-copy"><strong>{mode === 'database' ? (connection.database || 'Database backup') : (sshSelection?.connectionName || 'SSH backup')}</strong><small>{mode === 'database' ? `${engineLabel(connection.engine)}${connection.host ? ` · ${connection.host}` : ''}` : (sshSelection?.paths.slice(0, 2).join(', ') || 'Choose a saved connection and remote paths')}</small></div><span className="review-count">{mode === 'database' ? `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}` : `${sshSelection?.paths.length ?? 0} ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`}</span></div>
+                <div className="review-summary"><span className={`review-icon${mode === 'database' ? ' review-icon-db' : ' review-icon-ssh'}`}>{mode === 'database' ? <Database size={18} /> : <Server size={18} />}</span><div className="review-copy"><strong>{mode === 'database' ? (connection.database || 'Database backup') : (sshSelection?.connectionName || 'SSH backup')}</strong><small>{mode === 'database' ? `${engineLabel(connection.engine)}${connection.host ? ` · ${connection.host}` : ''}` : (sshSelection?.paths.slice(0, 2).join(', ') || 'Choose a saved connection and remote paths')}</small></div><span className="review-count">{mode === 'database' ? databaseBackupSummary : `${sshSelection?.paths.length ?? 0} ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`}</span></div>
               </section>
               <section className="review-config-section review-destination-section" aria-labelledby="review-destination-heading">
                 <div className="review-config-section-heading"><span>02</span><div><strong id="review-destination-heading">Storage destination</strong><small>Choose where the finished backup should be saved.</small></div></div>

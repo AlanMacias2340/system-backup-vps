@@ -43,7 +43,8 @@ class DatabaseBackupRequest(DatabaseConnection):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["database"]
-    tables: list[TableSelection | str] = Field(min_length=1, max_length=200)
+    # An empty list means the whole database (or all base tables for SQL Server).
+    tables: list[TableSelection | str] = Field(max_length=200)
 
     @field_validator("tables", mode="before")
     @classmethod
