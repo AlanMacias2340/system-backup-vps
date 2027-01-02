@@ -6,7 +6,7 @@ import re
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote, urlsplit
 
@@ -240,18 +240,131 @@ def _drive_response_json(response: Any, operation: str) -> dict[str, Any]:
     return payload
 
 
-def _drive_folder_id(session: AuthorizedSession, folder_path: str) -> str:
+def _drive_folder_path_parts(folder_path: str, allow_root: bool = False) -> tuple[str, list[str]]:
     normalized = folder_path.strip()
-    relative = PurePosixPath(normalized)
-    parts = relative.parts
+    if not normalized and allow_root:
+        return normalized, []
+    parts = normalized.split("/")
     if (
         not normalized
-        or relative.is_absolute()
+        or normalized.startswith("/")
         or "\\" in normalized
         or "\x00" in normalized
         or any(part in {"", ".", ".."} for part in parts)
+        or any(len(part.encode("utf-8")) > 255 for part in parts)
     ):
         raise GoogleDriveServiceError("Google Drive folder must be a relative path without parent traversal.")
+    return normalized, parts
+
+
+def _find_existing_drive_folder_id(session: AuthorizedSession, parts: list[str]) -> str:
+    parent_id = "root"
+    folder_mime_type = "application/vnd.google-apps.folder"
+    for folder_name in parts:
+        escaped_name = folder_name.replace("\\", "\\\\").replace("'", "\\'")
+        escaped_parent = parent_id.replace("\\", "\\\\").replace("'", "\\'")
+        query = (
+            f"name = '{escaped_name}' and mimeType = '{folder_mime_type}' "
+            f"and '{escaped_parent}' in parents and trashed = false"
+        )
+        try:
+            response = session.get(
+                "https://www.googleapis.com/drive/v3/files",
+                params={
+                    "q": query,
+                    "pageSize": 100,
+                    "fields": "files(id)",
+                    "supportsAllDrives": "true",
+                    "includeItemsFromAllDrives": "true",
+                    "corpora": "user",
+                },
+                timeout=10,
+            )
+        except Exception as exc:
+            raise GoogleDriveServiceError("Could not find the Google Drive folder.") from exc
+        payload = _drive_response_json(response, "finding the Google Drive folder")
+        files = payload.get("files")
+        folder_id = next(
+            (item.get("id") for item in files if isinstance(item, dict) and isinstance(item.get("id"), str)),
+            None,
+        ) if isinstance(files, list) else None
+        if not folder_id:
+            raise GoogleDriveServiceError("That Google Drive folder is not available to this app.")
+        parent_id = folder_id
+    return parent_id
+
+
+def list_google_drive_folders(folder_path: str = "", page_token: str | None = None) -> dict[str, Any]:
+    """List the folders available to this app under one existing Drive folder."""
+    normalized, parts = _drive_folder_path_parts(folder_path, allow_root=True)
+    session = _authorized_drive_session()
+    folder_mime_type = "application/vnd.google-apps.folder"
+    try:
+        with session:
+            parent_id = _find_existing_drive_folder_id(session, parts)
+            escaped_parent = parent_id.replace("\\", "\\\\").replace("'", "\\'")
+            query = (
+                f"mimeType = '{folder_mime_type}' and '{escaped_parent}' in parents "
+                "and trashed = false"
+            )
+            params: dict[str, Any] = {
+                "q": query,
+                "pageSize": 100,
+                "orderBy": "name",
+                "fields": "nextPageToken,files(id,name)",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+                "corpora": "user",
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            try:
+                response = session.get(
+                    "https://www.googleapis.com/drive/v3/files",
+                    params=params,
+                    timeout=10,
+                )
+            except Exception as exc:
+                raise GoogleDriveServiceError("Could not list Google Drive folders.") from exc
+            payload = _drive_response_json(response, "listing Google Drive folders")
+    finally:
+        session.close()
+
+    files = payload.get("files")
+    folders: list[dict[str, str]] = []
+    if isinstance(files, list):
+        for item in files:
+            if not isinstance(item, dict):
+                continue
+            folder_id = item.get("id")
+            name = item.get("name")
+            if (
+                not isinstance(folder_id, str)
+                or not isinstance(name, str)
+                or not name.strip()
+                or name in {".", ".."}
+                or "/" in name
+                or "\\" in name
+                or "\x00" in name
+                or len(name.encode("utf-8")) > 255
+            ):
+                continue
+            folders.append({
+                "id": folder_id,
+                "name": name,
+                "path": f"{normalized}/{name}" if normalized else name,
+            })
+
+    next_page_token = payload.get("nextPageToken")
+    return {
+        "path": normalized,
+        "folders": folders,
+        "next_page_token": next_page_token if isinstance(next_page_token, str) else None,
+    }
+
+
+def _drive_folder_id(session: AuthorizedSession, folder_path: str) -> str:
+    _, parts = _drive_folder_path_parts(folder_path)
 
     parent_id = "root"
     folder_mime_type = "application/vnd.google-apps.folder"
@@ -265,7 +378,14 @@ def _drive_folder_id(session: AuthorizedSession, folder_path: str) -> str:
         try:
             response = session.get(
                 "https://www.googleapis.com/drive/v3/files",
-                params={"q": query, "pageSize": 100, "fields": "files(id)"},
+                params={
+                    "q": query,
+                    "pageSize": 100,
+                    "fields": "files(id)",
+                    "supportsAllDrives": "true",
+                    "includeItemsFromAllDrives": "true",
+                    "corpora": "user",
+                },
                 timeout=10,
             )
         except Exception as exc:
@@ -281,7 +401,7 @@ def _drive_folder_id(session: AuthorizedSession, folder_path: str) -> str:
         try:
             response = session.post(
                 "https://www.googleapis.com/drive/v3/files",
-                params={"fields": "id"},
+                params={"fields": "id", "supportsAllDrives": "true"},
                 json={"name": folder_name, "mimeType": folder_mime_type, "parents": [parent_id]},
                 timeout=10,
             )
@@ -295,19 +415,70 @@ def _drive_folder_id(session: AuthorizedSession, folder_path: str) -> str:
     return parent_id
 
 
-def upload_backup_to_google_drive(path: Path, folder_path: str, filename: str) -> dict[str, Any]:
+def _google_drive_folder_metadata(session: AuthorizedSession, folder_id: str) -> dict[str, Any]:
+    normalized_id = folder_id.strip()
+    if not normalized_id or len(normalized_id) > 1024 or any(ord(char) < 32 for char in normalized_id):
+        raise GoogleDriveServiceError("Google Drive folder ID is invalid.")
+    try:
+        response = session.get(
+            f"https://www.googleapis.com/drive/v3/files/{quote(normalized_id, safe='')}",
+            params={"fields": "id,name,mimeType,trashed", "supportsAllDrives": "true"},
+            timeout=10,
+        )
+    except Exception as exc:
+        raise GoogleDriveServiceError("Could not verify the selected Google Drive folder.") from exc
+    payload = _drive_response_json(response, "verifying the selected folder")
+    if payload.get("id") != normalized_id or payload.get("mimeType") != "application/vnd.google-apps.folder" or payload.get("trashed") is True:
+        raise GoogleDriveServiceError("The selected Google Drive item is not an available folder.")
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise GoogleDriveServiceError("Google Drive did not return the selected folder name.")
+    return {"id": normalized_id, "name": name}
+
+
+def _validate_google_drive_folder_id(session: AuthorizedSession, folder_id: str) -> str:
+    return str(_google_drive_folder_metadata(session, folder_id)["id"])
+
+
+def ensure_google_drive_folder_access(folder_id: str) -> str:
+    """Confirm a Picker-selected ID is an accessible folder before saving or running."""
+    session = _authorized_drive_session()
+    try:
+        with session:
+            return _validate_google_drive_folder_id(session, folder_id)
+    finally:
+        session.close()
+
+
+def get_google_drive_folder(folder_id: str) -> dict[str, str]:
+    """Return the friendly name for a folder ID accessible to the connected account."""
+    session = _authorized_drive_session()
+    try:
+        with session:
+            metadata = _google_drive_folder_metadata(session, folder_id)
+            return {"id": str(metadata["id"]), "name": str(metadata["name"])}
+    finally:
+        session.close()
+
+
+def upload_backup_to_google_drive(
+    path: Path,
+    folder_path: str,
+    filename: str,
+    folder_id: str | None = None,
+) -> dict[str, Any]:
     if not path.is_file():
         raise GoogleDriveServiceError("The backup file is unavailable for Google Drive upload.")
     size = path.stat().st_size
     session = _authorized_drive_session()
     try:
         with session:
-            folder_id = _drive_folder_id(session, folder_path)
+            destination_id = _validate_google_drive_folder_id(session, folder_id) if folder_id else _drive_folder_id(session, folder_path)
             try:
                 response = session.post(
                     "https://www.googleapis.com/upload/drive/v3/files",
-                    params={"uploadType": "resumable", "fields": "id,name,size"},
-                    json={"name": filename, "mimeType": "application/zip", "parents": [folder_id]},
+                    params={"uploadType": "resumable", "fields": "id,name,size", "supportsAllDrives": "true"},
+                    json={"name": filename, "mimeType": "application/zip", "parents": [destination_id]},
                     headers={
                         "X-Upload-Content-Type": "application/zip",
                         "X-Upload-Content-Length": str(size),
@@ -363,6 +534,7 @@ def delete_google_drive_file(file_id: str) -> None:
             try:
                 response = session.delete(
                     f"https://www.googleapis.com/drive/v3/files/{quote(file_id, safe='')}",
+                    params={"supportsAllDrives": "true"},
                     timeout=10,
                 )
             except Exception as exc:
@@ -383,7 +555,7 @@ def stream_google_drive_backup(file_id: str) -> Iterator[bytes]:
     try:
         response = session.get(
             f"https://www.googleapis.com/drive/v3/files/{quote(file_id, safe='')}",
-            params={"alt": "media"},
+            params={"alt": "media", "supportsAllDrives": "true"},
             stream=True,
             timeout=(10, max(30, config.BACKUP_TIMEOUT_SECONDS)),
         )
@@ -506,6 +678,27 @@ def get_google_drive_status() -> dict[str, Any]:
         "connected": connection_status == "connected",
         "connection_status": connection_status,
         "connected_at": connection_row["connected_at"] if connection_status == "connected" else None,
+    }
+
+
+def get_google_drive_picker_config() -> dict[str, Any]:
+    """Return Picker's public configuration and a fresh, short-lived user token."""
+    configured = bool(config.GOOGLE_PICKER_API_KEY and config.GOOGLE_CLOUD_PROJECT_NUMBER)
+    if not configured:
+        return {"configured": False, "api_key": None, "app_id": None, "access_token": None}
+
+    session = _authorized_drive_session()
+    try:
+        access_token = session.credentials.token
+    finally:
+        session.close()
+    if not isinstance(access_token, str) or not access_token:
+        raise GoogleDriveServiceError("Could not prepare Google Drive folder selection.")
+    return {
+        "configured": True,
+        "api_key": config.GOOGLE_PICKER_API_KEY,
+        "app_id": config.GOOGLE_CLOUD_PROJECT_NUMBER,
+        "access_token": access_token,
     }
 
 

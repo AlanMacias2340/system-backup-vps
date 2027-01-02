@@ -18,9 +18,9 @@ from .database import list_tables
 from .jobs import create_job, get_job, list_jobs, run_backup
 from .login_throttle import login_throttle
 from .models import (
+    BackupCreateRequest,
     BackupScheduleCreateRequest,
     BackupScheduleUpdateRequest,
-    BackupRequest,
     DatabaseConnection,
     GoogleDriveOAuthConfigRequest,
     LoginRequest,
@@ -41,8 +41,13 @@ from .storage_service import (
     GoogleDriveServiceError,
     begin_google_drive_connection,
     disconnect_google_drive,
+    ensure_google_drive_access,
+    ensure_google_drive_folder_access,
     finish_google_drive_connection,
+    get_google_drive_folder,
+    get_google_drive_picker_config,
     get_google_drive_status,
+    list_google_drive_folders,
     save_google_drive_oauth_config,
     stream_google_drive_backup,
 )
@@ -249,6 +254,38 @@ def google_drive_status(_: str = Depends(require_user)) -> dict[str, object]:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
 
+@app.get("/api/storage/google-drive/folders")
+def google_drive_folders(
+    path: str = Query(default="", max_length=500),
+    page_token: str | None = Query(default=None, max_length=4096),
+    _: str = Depends(require_user),
+) -> dict[str, object]:
+    try:
+        return list_google_drive_folders(path, page_token)
+    except GoogleDriveServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+
+@app.get("/api/storage/google-drive/folders/{folder_id}")
+def google_drive_folder(folder_id: str, _: str = Depends(require_user)) -> dict[str, str]:
+    try:
+        return get_google_drive_folder(folder_id)
+    except GoogleDriveServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@app.get("/api/storage/google-drive/picker")
+def google_drive_picker(
+    response: Response,
+    _: str = Depends(require_user),
+) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store, private"
+    try:
+        return get_google_drive_picker_config()
+    except GoogleDriveServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+
 @app.post("/api/storage/google-drive/configuration")
 def save_google_drive_configuration(
     body: GoogleDriveOAuthConfigRequest,
@@ -332,18 +369,32 @@ def ssh_browse_files(
 
 @app.post("/api/backups", status_code=status.HTTP_202_ACCEPTED)
 def start_backup(
-    body: BackupRequest,
+    body: BackupCreateRequest,
     background_tasks: BackgroundTasks,
     _: str = Depends(require_user),
 ) -> dict[str, object]:
     try:
-        job = create_job(body)
+        if body.storage_type == "google_drive":
+            ensure_google_drive_access()
+            if body.destination_folder_id:
+                ensure_google_drive_folder_access(body.destination_folder_id)
+        job = create_job(body.backup, storage_type=body.storage_type)
     except SSHProfileNotFound as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except SSHServiceError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
-    background_tasks.add_task(run_backup, job.id, body)
-    audit("backup_job_queued", job_id=job.id, backup_type=job.type)
+    except GoogleDriveServiceError as exc:
+        code = status.HTTP_503_SERVICE_UNAVAILABLE if "Could not verify access" in str(exc) else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=str(exc))
+    background_tasks.add_task(
+        run_backup,
+        job.id,
+        body.backup,
+        storage_type=body.storage_type,
+        destination_folder=body.destination_folder,
+        destination_folder_id=body.destination_folder_id,
+    )
+    audit("backup_job_queued", job_id=job.id, backup_type=job.type, storage_type=body.storage_type)
     return job.public()
 
 

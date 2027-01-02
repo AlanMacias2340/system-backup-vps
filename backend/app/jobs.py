@@ -149,6 +149,7 @@ def run_backup(
     schedule_frequency: str = "daily",
     retention_period: int = 7,
     destination_folder: str | None = None,
+    destination_folder_id: str | None = None,
     storage_type: str = "local",
 ) -> None:
     job = get_job(job_id)
@@ -196,7 +197,12 @@ def run_backup(
         artifact_reference = output_file.relative_to(config.BACKUP_OUTPUT_DIR.resolve()).as_posix()
         if storage_type == "google_drive":
             _update_progress(job, "Uploading backup to Google Drive")
-            uploaded = upload_backup_to_google_drive(output_file, destination_folder or "scheduled", output_file.name)
+            uploaded = upload_backup_to_google_drive(
+                output_file,
+                destination_folder or "scheduled",
+                output_file.name,
+                destination_folder_id,
+            )
             job.drive_file_id = str(uploaded["id"])
             job.filename = output_file.name
             job.output_file = None

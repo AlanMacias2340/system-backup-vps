@@ -31,6 +31,7 @@ export type BackupSchedule = {
   kind: 'database' | 'ssh'
   storage_type: BackupStorageType
   destination_folder: string
+  destination_folder_id?: string | null
   frequency: ScheduleFrequency
   start_at: string
   next_run_at: string
@@ -54,11 +55,31 @@ export type GoogleDriveStorageStatus = {
   redirect_uri: string | null
 }
 
+export type GoogleDriveFolder = {
+  id: string
+  name: string
+  path: string
+}
+
+export type GoogleDriveFolderList = {
+  path: string
+  folders: GoogleDriveFolder[]
+  next_page_token: string | null
+}
+
+export type GoogleDrivePickerConfig = {
+  configured: boolean
+  api_key: string | null
+  app_id: string | null
+  access_token: string | null
+}
+
 export type BackupScheduleInput = {
   name: string
   backup: BackupPayload
   storage_type: BackupStorageType
   destination_folder: string
+  destination_folder_id?: string | null
   frequency: ScheduleFrequency
   start_at: string
   retention_period: number
@@ -236,6 +257,20 @@ export function getGoogleDriveStorageStatus(token: string) {
   return request<GoogleDriveStorageStatus>('/api/storage/google-drive', token)
 }
 
+export function listGoogleDriveFolders(token: string, path: string, pageToken?: string | null) {
+  const params = new URLSearchParams({ path })
+  if (pageToken) params.set('page_token', pageToken)
+  return request<GoogleDriveFolderList>(`/api/storage/google-drive/folders?${params.toString()}`, token)
+}
+
+export function getGoogleDriveFolder(token: string, folderId: string) {
+  return request<{ id: string; name: string }>(`/api/storage/google-drive/folders/${encodeURIComponent(folderId)}`, token)
+}
+
+export function getGoogleDrivePickerConfig(token: string) {
+  return request<GoogleDrivePickerConfig>('/api/storage/google-drive/picker', token)
+}
+
 export function saveGoogleDriveConfiguration(token: string, configuration: { client_id: string; client_secret?: string }) {
   return request<GoogleDriveStorageStatus>('/api/storage/google-drive/configuration', token, {
     method: 'POST',
@@ -278,13 +313,19 @@ export async function downloadBackup(token: string, jobId: string | number) {
 export async function createBackup(
   token: string,
   payload: BackupPayload,
+  options: { storage_type?: BackupStorageType; destination_folder?: string; destination_folder_id?: string | null } = {},
 ) {
-  const body = payload.kind === 'database'
+  const backup = payload.kind === 'database'
     ? { ...normalizeConnection(payload), kind: payload.kind, tables: payload.tables }
     : payload
   return request<BackupJob>('/api/backups', token, {
     method: 'POST',
-    body: JSON.stringify(body),
+    body: JSON.stringify({
+      backup,
+      storage_type: options.storage_type ?? 'local',
+      ...(options.destination_folder ? { destination_folder: options.destination_folder } : {}),
+      ...(options.destination_folder_id ? { destination_folder_id: options.destination_folder_id } : {}),
+    }),
   })
 }
 

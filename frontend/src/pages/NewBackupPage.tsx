@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams, useNavigate } from 'react-router'
 import { ArrowLeft, ArrowRight, CalendarClock, Check, Database, DatabaseBackup, Folder, Info, Loader2, LockKeyhole, RefreshCw, Server, ShieldCheck, Table2 } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
+import { GoogleDriveFolderPicker } from '../components/GoogleDriveFolderPicker'
 import { Notice } from '../components/Notice'
 import { SSHSourcePanel, type SshBackupSelection } from '../components/SSHSourcePanel'
 import { createBackup, createBackupSchedule, downloadBackup, getBackup, getGoogleDriveStorageStatus, getTables, type BackupPayload, type BackupProgressEntry, type BackupStorageType, type DatabaseConnection, type Engine, type ScheduleFrequency, type SelectedTable } from '../lib/api'
@@ -71,9 +72,13 @@ export function NewBackupPage() {
   const [scheduleStartAt, setScheduleStartAt] = useState(defaultScheduleStart)
   const [retentionPeriod, setRetentionPeriod] = useState('1')
   const [destinationFolder, setDestinationFolder] = useState('scheduled')
+  const [destinationFolderId, setDestinationFolderId] = useState<string | null>(null)
   const [storageType, setStorageType] = useState<BackupStorageType>('local')
   const [backupProgress, setBackupProgress] = useState('')
   const [backupProgressLog, setBackupProgressLog] = useState<BackupProgressEntry[]>([])
+  const [manualStorageType, setManualStorageType] = useState<BackupStorageType>('local')
+  const [manualDestinationFolder, setManualDestinationFolder] = useState('')
+  const [manualDestinationFolderId, setManualDestinationFolderId] = useState<string | null>(null)
   const updateSshSelection = useCallback((selection: SshBackupSelection | null) => setSshSelection(selection), [])
   const googleDriveStatusQuery = useQuery({
     queryKey: ['google-drive-storage'],
@@ -98,7 +103,13 @@ export function NewBackupPage() {
     mutationFn: async () => {
       setBackupProgress('Starting backup on the server…')
       setBackupProgressLog([])
-      const queued = await createBackup(token!, selectedBackup())
+      const queued = await createBackup(token!, selectedBackup(), {
+        storage_type: manualStorageType,
+        ...(manualStorageType === 'google_drive' ? {
+          destination_folder: manualDestinationFolder.trim(),
+          ...(manualDestinationFolderId ? { destination_folder_id: manualDestinationFolderId } : {}),
+        } : {}),
+      })
       let job = queued
       setBackupProgress(queued.progress || 'Backup queued')
       setBackupProgressLog(queued.progress_log ?? [])
@@ -133,6 +144,7 @@ export function NewBackupPage() {
       backup: selectedBackup(),
       storage_type: storageType,
       destination_folder: destinationFolder.trim(),
+      ...(storageType === 'google_drive' && destinationFolderId ? { destination_folder_id: destinationFolderId } : {}),
       frequency: scheduleFrequency,
       start_at: new Date(scheduleStartAt).toISOString(),
       retention_period: Number(retentionPeriod),
@@ -163,6 +175,9 @@ export function NewBackupPage() {
   }
 
   const canCreate = mode === 'database' ? selectedTables.length > 0 : Boolean(sshSelection?.connectionId && sshSelection.paths.length > 0)
+  const canStartBackup = canCreate
+    && (manualStorageType === 'local'
+      || (googleDriveStatusQuery.data?.connected === true && Boolean(manualDestinationFolderId || manualDestinationFolder.trim())))
   const retentionValue = Number(retentionPeriod)
   const retentionMax = scheduleFrequency === 'hourly' ? 12 : 7
   const retentionUnit = scheduleFrequency === 'hourly' ? 'hours' : 'days'
@@ -172,7 +187,7 @@ export function NewBackupPage() {
     && retentionValue >= 1
     && retentionValue <= retentionMax
     && Number.isFinite(new Date(scheduleStartAt).getTime())
-    && Boolean(destinationFolder.trim())
+    && Boolean(destinationFolderId || destinationFolder.trim())
     && (storageType === 'local' || googleDriveStatusQuery.data?.connected === true)
     && new Date(scheduleStartAt).getTime() > Date.now()
   const portPlaceholder = defaultPorts[connection.engine]
@@ -234,7 +249,24 @@ export function NewBackupPage() {
             <div className="review-summary"><span className={`review-icon${mode === 'database' ? ' review-icon-db' : ' review-icon-ssh'}`}>{mode === 'database' ? <Database size={18} /> : <Server size={18} />}</span><div className="review-copy"><strong>{mode === 'database' ? (connection.database || 'Database backup') : (sshSelection?.connectionName || 'SSH backup')}</strong><small>{mode === 'database' ? `${engineLabel(connection.engine)}${connection.host ? ` · ${connection.host}` : ''}` : (sshSelection?.paths.slice(0, 2).join(', ') || 'Choose a saved connection and select remote paths')}</small></div><span className="review-count">{mode === 'database' ? `${selectedTables.length} ${selectedTables.length === 1 ? 'table' : 'tables'}` : `${sshSelection?.paths.length ?? 0} ${sshSelection?.paths.length === 1 ? 'path' : 'paths'}`}</span></div>
             {backupMutation.isError && <Notice>{backupMutation.error.message}</Notice>}
             {backupMutation.isPending && <div className="backup-progress" aria-live="polite"><div className="backup-progress-current" role="status"><Loader2 size={15} className="spin" /><span>{backupProgress || 'Processing backup…'}</span></div>{backupProgressLog.length > 0 && <ol className="backup-progress-log" aria-label="Recent backup activity">{backupProgressLog.slice(-5).map((entry, index) => <li key={`${entry.at}-${index}`}><time>{new Date(entry.at).toLocaleTimeString()}</time><span>{entry.message}</span></li>)}</ol>}</div>}
-            <div className="create-row"><div className="create-assurance"><ShieldCheck size={15} /><span>Backups are compressed on the server and downloaded when ready.</span></div><button className="button button-primary backup-action-button" onClick={() => backupMutation.mutate()} disabled={!canCreate || backupMutation.isPending}>{backupMutation.isPending ? <><Loader2 size={16} className="spin" /><span className="backup-button-label">{backupProgress || 'Processing…'}</span></> : <>Start backup <ArrowRight size={16} /></>}</button></div>
+            <div className="form-grid review-storage-grid">
+              <div className="form-field">
+                <label className="field-label" htmlFor="manual-backup-storage">Save this backup to</label>
+                <select id="manual-backup-storage" value={manualStorageType} onChange={(event) => { const selected = event.target.value as BackupStorageType; setManualStorageType(selected); if (selected === 'local') setManualDestinationFolderId(null) }} disabled={backupMutation.isPending}>
+                  <option value="local">Local storage and download</option>
+                  <option value="google_drive" disabled={!googleDriveStatusQuery.data?.connected}>Google Drive and download{googleDriveStatusQuery.data?.connected ? '' : ' — connect first'}</option>
+                </select>
+                <small className="field-help">{manualStorageType === 'google_drive' ? 'The backup is saved in this Drive folder and downloaded to your browser when complete.' : 'The backup is saved on the server and downloaded to your browser when complete.'}</small>
+                {!googleDriveStatusQuery.data?.connected && <button className="text-button" type="button" onClick={() => navigate('/app/storage')}>Open Storage to connect Google Drive</button>}
+              </div>
+              {manualStorageType === 'google_drive' && googleDriveStatusQuery.data?.connected && (
+                <div className="form-field">
+                  <label className="field-label" htmlFor="manual-backup-folder">Google Drive folder</label>
+                  <GoogleDriveFolderPicker id="manual-backup-folder" token={token!} value={manualDestinationFolder} folderId={manualDestinationFolderId} onChange={(value, folderId) => { setManualDestinationFolder(value); setManualDestinationFolderId(folderId ?? null) }} disabled={backupMutation.isPending} />
+                </div>
+              )}
+            </div>
+            <div className="create-row"><div className="create-assurance"><ShieldCheck size={15} /><span>{manualStorageType === 'google_drive' ? `Backup will be uploaded to Google Drive${manualDestinationFolder ? ` / ${manualDestinationFolder}` : ''} and downloaded when ready.` : 'Backups are compressed on the server and downloaded when ready.'}</span></div><button className="button button-primary backup-action-button" onClick={() => backupMutation.mutate()} disabled={!canStartBackup || backupMutation.isPending}>{backupMutation.isPending ? <><Loader2 size={16} className="spin" /><span className="backup-button-label">{backupProgress || 'Processing…'}</span></> : <>Start backup <ArrowRight size={16} /></>}</button></div>
           </section>
 
           <section className="setup-card schedule-config-card">
@@ -247,8 +279,8 @@ export function NewBackupPage() {
                 <div className="form-field"><label className="field-label" htmlFor="schedule-retention">Keep backups for ({retentionUnit})</label><input id="schedule-retention" type="number" required min="1" max={retentionMax} value={retentionPeriod} onChange={(event) => setRetentionPeriod(event.target.value)} /></div>
               </div>
               <div className="form-grid schedule-config-grid schedule-destination-grid">
-                <div className="form-field"><label className="field-label" htmlFor="schedule-storage">Save backups to</label><select id="schedule-storage" value={storageType} onChange={(event) => setStorageType(event.target.value as BackupStorageType)}><option value="local">Local storage</option><option value="google_drive" disabled={!googleDriveStatusQuery.data?.connected}>Google Drive{googleDriveStatusQuery.data?.connected ? '' : ' — connect first'}</option></select><small className="field-help">{storageType === 'google_drive' ? 'The folder path is created under the connected Google Drive account.' : 'The folder path is relative to the server’s BACKUP_OUTPUT_DIR.'}</small>{!googleDriveStatusQuery.data?.connected && <button className="text-button" type="button" onClick={() => navigate('/app/storage')}>Open Storage to connect Google Drive</button>}</div>
-                <div className="form-field"><label className="field-label" htmlFor="schedule-folder">Save backups to folder</label><div className="input-with-icon"><Folder size={15} /><input id="schedule-folder" required maxLength={500} value={destinationFolder} onChange={(event) => setDestinationFolder(event.target.value)} placeholder="scheduled/production" autoComplete="off" /></div><small className="field-help">{storageType === 'google_drive' ? 'Use a Drive folder path such as scheduled/production.' : 'Use a folder such as scheduled/production.'}</small></div>
+                <div className="form-field"><label className="field-label" htmlFor="schedule-storage">Save backups to</label><select id="schedule-storage" value={storageType} onChange={(event) => { const selected = event.target.value as BackupStorageType; setStorageType(selected); if (selected === 'local') setDestinationFolderId(null) }}><option value="local">Local storage</option><option value="google_drive" disabled={!googleDriveStatusQuery.data?.connected}>Google Drive{googleDriveStatusQuery.data?.connected ? '' : ' — connect first'}</option></select><small className="field-help">{storageType === 'google_drive' ? 'Select an existing Drive folder or enter a relative path to create.' : 'The folder path is relative to the server’s BACKUP_OUTPUT_DIR.'}</small>{!googleDriveStatusQuery.data?.connected && <button className="text-button" type="button" onClick={() => navigate('/app/storage')}>Open Storage to connect Google Drive</button>}</div>
+                <div className="form-field schedule-folder-field"><label className="field-label" htmlFor="schedule-folder">Save backups to folder</label>{storageType === 'google_drive' && token ? <GoogleDriveFolderPicker id="schedule-folder" token={token} value={destinationFolder} folderId={destinationFolderId} onChange={(value, folderId) => { setDestinationFolder(value); setDestinationFolderId(folderId ?? null) }} disabled={!googleDriveStatusQuery.data?.connected || scheduleMutation.isPending} /> : <><div className="input-with-icon"><Folder size={15} /><input id="schedule-folder" required maxLength={500} value={destinationFolder} onChange={(event) => { setDestinationFolder(event.target.value); setDestinationFolderId(null) }} placeholder="scheduled/production" autoComplete="off" /></div><small className="field-help">Use a folder such as scheduled/production.</small></>}</div>
               </div>
               {storageType === 'google_drive' && !googleDriveStatusQuery.data?.connected && <Notice>{googleDriveStatusQuery.isError ? 'Could not verify the Google Drive connection.' : 'Connect Google Drive in Storage before saving this schedule.'}</Notice>}
               <div className="schedule-name-result-row"><span className="schedule-name-result-label">NAME RESULT</span><code className="schedule-name-result-value">{scheduleNameResult || '—'}</code></div>

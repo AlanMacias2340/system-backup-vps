@@ -71,6 +71,8 @@ SSH_CREDENTIALS_KEY = os.getenv("SSH_CREDENTIALS_KEY", "")
 SSH_CONNECT_TIMEOUT_SECONDS = _int_env("SSH_CONNECT_TIMEOUT_SECONDS", 10)
 SSH_READ_TIMEOUT_SECONDS = _int_env("SSH_READ_TIMEOUT_SECONDS", 30)
 PUBLIC_APP_URL = os.getenv("PUBLIC_APP_URL", "http://localhost:8080").rstrip("/")
+GOOGLE_PICKER_API_KEY = os.getenv("GOOGLE_PICKER_API_KEY", "").strip()
+GOOGLE_CLOUD_PROJECT_NUMBER = os.getenv("GOOGLE_CLOUD_PROJECT_NUMBER", "").strip()
 
 
 def validate_auth_configuration() -> None:

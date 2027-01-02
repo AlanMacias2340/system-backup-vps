@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
@@ -128,12 +128,77 @@ BackupRequest = Annotated[
 ]
 
 
+class BackupCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    backup: BackupRequest
+    storage_type: Literal["local", "google_drive"] = "local"
+    destination_folder_id: str | None = Field(default=None, max_length=1024)
+    destination_folder: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def wrap_legacy_backup_payload(cls, value: object) -> object:
+        if not isinstance(value, dict) or "backup" in value:
+            return value
+        if value.get("kind") not in ("database", "ssh"):
+            return value
+        backup_fields = {key: item for key, item in value.items() if key not in {"storage_type", "destination_folder", "destination_folder_id"}}
+        return {
+            "backup": backup_fields,
+            "storage_type": value.get("storage_type", "local"),
+            "destination_folder": value.get("destination_folder"),
+            "destination_folder_id": value.get("destination_folder_id"),
+        }
+
+    @field_validator("destination_folder")
+    @classmethod
+    def destination_folder_must_be_relative(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if info.data.get("destination_folder_id"):
+            if not normalized or "\x00" in normalized:
+                raise ValueError("Selected Google Drive folder name is invalid.")
+            return normalized
+        parts = normalized.split("/")
+        if (
+            not normalized
+            or normalized.startswith("/")
+            or "\\" in normalized
+            or "\x00" in normalized
+            or any(part in {"", ".", ".."} for part in parts)
+            or any(len(part.encode("utf-8")) > 255 for part in parts)
+        ):
+            raise ValueError("Destination folder must be a relative folder path without parent traversal.")
+        return "/".join(parts)
+
+    @field_validator("destination_folder_id")
+    @classmethod
+    def normalize_destination_folder_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized or any(ord(char) < 32 for char in normalized):
+            raise ValueError("Google Drive folder ID is invalid.")
+        return normalized
+
+    @model_validator(mode="after")
+    def google_drive_requires_destination_folder(self) -> "BackupCreateRequest":
+        if self.storage_type == "google_drive" and not (self.destination_folder_id or self.destination_folder):
+            raise ValueError("Choose a Google Drive destination folder.")
+        if self.storage_type == "local" and self.destination_folder_id:
+            raise ValueError("A Google Drive folder ID can only be used with Google Drive storage.")
+        return self
+
+
 class BackupScheduleCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: NonEmpty
     backup: BackupRequest
     storage_type: Literal["local", "google_drive"] = "local"
+    destination_folder_id: str | None = Field(default=None, max_length=1024)
     destination_folder: str = Field(default="scheduled", min_length=1, max_length=500)
     frequency: Literal["hourly", "daily"]
     start_at: datetime
@@ -153,8 +218,12 @@ class BackupScheduleCreateRequest(BaseModel):
 
     @field_validator("destination_folder")
     @classmethod
-    def destination_folder_must_be_relative(cls, value: str) -> str:
+    def destination_folder_must_be_relative(cls, value: str, info: ValidationInfo) -> str:
         normalized = value.strip()
+        if info.data.get("destination_folder_id"):
+            if not normalized or "\x00" in normalized:
+                raise ValueError("Selected Google Drive folder name is invalid.")
+            return normalized
         parts = normalized.split("/")
         if (
             not normalized
@@ -166,6 +235,16 @@ class BackupScheduleCreateRequest(BaseModel):
         ):
             raise ValueError("Destination folder must be a relative folder path without parent traversal.")
         return "/".join(parts)
+
+    @field_validator("destination_folder_id")
+    @classmethod
+    def normalize_destination_folder_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized or any(ord(char) < 32 for char in normalized):
+            raise ValueError("Google Drive folder ID is invalid.")
+        return normalized
 
     @model_validator(mode="before")
     @classmethod
@@ -192,6 +271,10 @@ class BackupScheduleCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def retention_period_must_fit_frequency(self) -> "BackupScheduleCreateRequest":
+        if self.storage_type == "google_drive" and not (self.destination_folder_id or self.destination_folder):
+            raise ValueError("Choose a Google Drive destination folder.")
+        if self.storage_type == "local" and self.destination_folder_id:
+            raise ValueError("A Google Drive folder ID can only be used with Google Drive storage.")
         retention_max = 12 if self.frequency == "hourly" else 7
         retention_unit = "hours" if self.frequency == "hourly" else "days"
         if self.retention_period > retention_max:

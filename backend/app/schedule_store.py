@@ -13,7 +13,12 @@ from cryptography.fernet import InvalidToken
 from . import config
 from .audit import audit
 from .models import BackupScheduleCreateRequest, DatabaseBackupRequest, SSHBackupRequest
-from .storage_service import GoogleDriveServiceError, delete_google_drive_file, ensure_google_drive_access
+from .storage_service import (
+    GoogleDriveServiceError,
+    delete_google_drive_file,
+    ensure_google_drive_access,
+    ensure_google_drive_folder_access,
+)
 from .ssh_service import SSHProfileNotFound, SSHServiceError, _fernet, _open_store, get_profile_public
 
 
@@ -37,6 +42,7 @@ def _open_schedule_store() -> sqlite3.Connection:
                 payload_ciphertext BLOB NOT NULL,
                 storage_type TEXT NOT NULL DEFAULT 'local',
                 destination_folder TEXT NOT NULL DEFAULT 'scheduled',
+                destination_folder_id TEXT,
                 frequency TEXT NOT NULL CHECK (frequency IN ('hourly', 'daily')),
                 start_at TEXT NOT NULL,
                 next_run_at TEXT NOT NULL,
@@ -58,6 +64,11 @@ def _open_schedule_store() -> sqlite3.Connection:
                    ADD COLUMN destination_folder TEXT NOT NULL DEFAULT 'scheduled'"""
             )
             columns.add("destination_folder")
+        if "destination_folder_id" not in columns:
+            connection.execute(
+                "ALTER TABLE backup_schedules ADD COLUMN destination_folder_id TEXT"
+            )
+            columns.add("destination_folder_id")
         if "storage_type" not in columns:
             connection.execute(
                 "ALTER TABLE backup_schedules ADD COLUMN storage_type TEXT NOT NULL DEFAULT 'local'"
@@ -143,6 +154,7 @@ def _public_schedule(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "kind": row["kind"],
         "storage_type": row["storage_type"],
         "destination_folder": row["destination_folder"],
+        "destination_folder_id": row["destination_folder_id"],
         "frequency": row["frequency"],
         "start_at": row["start_at"],
         "next_run_at": row["next_run_at"],
@@ -162,6 +174,8 @@ def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
     if body.storage_type == "google_drive":
         try:
             ensure_google_drive_access()
+            if body.destination_folder_id:
+                ensure_google_drive_folder_access(body.destination_folder_id)
         except GoogleDriveServiceError as exc:
             raise ScheduleServiceError(str(exc)) from exc
 
@@ -198,24 +212,24 @@ def create_schedule(body: BackupScheduleCreateRequest) -> dict[str, Any]:
             # its in-place migration added retention_period.
             connection.execute(
                 """INSERT INTO backup_schedules
-                   (id, name, kind, ssh_connection_id, payload_ciphertext, storage_type, destination_folder, frequency,
+                   (id, name, kind, ssh_connection_id, payload_ciphertext, storage_type, destination_folder, destination_folder_id, frequency,
                     start_at, next_run_at, retention_count, retention_period, enabled, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                 (
                     schedule_id, schedule_name, kind, connection_id, ciphertext,
-                    body.storage_type, body.destination_folder, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
+                    body.storage_type, body.destination_folder, body.destination_folder_id, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
                     min(body.retention_period, 100), body.retention_period, _utc_iso(now),
                 ),
             )
         else:
             connection.execute(
                 """INSERT INTO backup_schedules
-                   (id, name, kind, ssh_connection_id, payload_ciphertext, storage_type, destination_folder, frequency,
+                   (id, name, kind, ssh_connection_id, payload_ciphertext, storage_type, destination_folder, destination_folder_id, frequency,
                     start_at, next_run_at, retention_period, enabled, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                 (
                     schedule_id, schedule_name, kind, connection_id, ciphertext,
-                    body.storage_type, body.destination_folder, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
+                    body.storage_type, body.destination_folder, body.destination_folder_id, body.frequency, _utc_iso(start_at), _utc_iso(start_at),
                     body.retention_period, _utc_iso(now),
                 ),
             )
